@@ -426,7 +426,7 @@ const aiBox=a=>{if(!a)return'';if(a.na)return`<div class="aibox"><b>Validación 
  ${a.hallazgos.length?`<ul class="ul">${a.hallazgos.map(h=>`<li><span class="${h.gravedad==='error'?'p-bad':'p-warn'}">${esc(h.gravedad==='error'?'Error':'Advertencia')}</span> · <b>${esc(h.campo)}:</b> ${esc(h.detalle)}</li>`).join('')}</ul>`:''}</div>`};
 function aiWire(form,kind,expFn,holder){const out=form.querySelector('.aiout'),btn=form.querySelector('[data-ai]');let busy=false;
  const run=async()=>{const fl=form.querySelector('input[type=file]').files[0];if(!fl||busy)return;busy=true;btn.disabled=true;out.innerHTML='<div class="aibox">La IA está leyendo el documento…</div>';
-  const ex=expFn();holder.err=null;holder.ai=undefined;holder.busy=true;try{holder.ai=await aiCheck(kind,fl,ex);holder.exp=JSON.stringify(ex);out.innerHTML=aiBox(holder.ai)}catch(err){holder.ai=null;holder.err=err.message||err.code||'error';holder.exp=JSON.stringify(ex);out.innerHTML=`<div class="aibox warn">No se pudo validar (${esc(holder.err)}). Puedes enviar y el equipo lo revisará.</div>`}holder.busy=false;
+  const ex=expFn();holder.err=null;holder.ai=undefined;holder.busy=true;try{holder.ai=await aiCheck(kind,fl,ex);holder.exp=JSON.stringify(ex);out.innerHTML=aiBox(holder.ai)}catch(err){holder.ai=null;holder.err=err.message||err.code||'error';holder.exp=JSON.stringify(ex);out.innerHTML=`<div class="aibox warn">No se pudo validar (${esc(holder.err)}). ${kind==='fac'?'La factura no se puede enviar sin esta revisión: pulsa «Validar con IA» de nuevo en unos minutos.':'Puedes enviar y el equipo lo revisará.'}</div>`}holder.busy=false;
   busy=false;btn.disabled=false};
  form.querySelector('input[type=file]').addEventListener('change',run);btn.addEventListener('click',run)}
 const aiSlot=`<div class="full"><div class="aiout" aria-live="polite"></div><button type="button" class="btn" data-ai>Validar con IA</button></div>`;
@@ -642,11 +642,12 @@ upFac(e){const s=S.sols.find(x=>x.id===e.dataset.id),emp=S.role==='emp',hold={},
  <label>Fecha de emisión<input type="date" name="fecha" required value="${f0}"></label><label>Tasa BCV de emisión (4 decimales)<input name="tasa" type="number" step="0.0001" min="0.0001" required value="${t0?t0.v.toFixed(4):''}"></label>
  <label>Monto en dólares (USD)<input name="monto" type="number" min="0.01" step="0.01" required value="${(+s.monto).toFixed(2)}"></label><label>Monto en bolívares (Bs.)<input name="bs" type="number" min="0.01" step="0.01" required></label>
  <div class="full" id="conc" aria-live="polite"></div>
- <label class="full">Factura (PDF o imagen)<input type="file" name="arch" accept=".pdf,image/*" required></label>${aiSlot}<div class="full">${foot(emp?'Guardar factura corregida':'Enviar factura')}</div></form>`,f=>{
+ <label class="full">Factura (PDF o imagen)<input type="file" name="arch" accept=".pdf,image/*" required></label>${aiSlot}${emp?`<label class="chk full"><input type="checkbox" name="forzar"><span>Equipo interno: guardar aunque la IA marque errores o no responda</span></label>`:''}<div class="full">${foot(emp?'Guardar factura corregida':'Enviar factura')}</div></form>`,f=>{
  const c=conc();if(c.block.length){toast(c.block[0]);$('#conc').scrollIntoView({block:'nearest'});return}
- if(!emp){const a=hold.ai,ao=f.querySelector('.aiout');
+ if(!(emp&&f.querySelector('[name=forzar]')&&f.querySelector('[name=forzar]').checked)){const a=hold.ai,ao=f.querySelector('.aiout');
   if(hold.busy){toast('Espera a que la IA termine de revisar la factura');return}
-  if(a===undefined&&!hold.err){toast('Primero valida la factura con IA');ao&&ao.scrollIntoView({block:'nearest'});return}
+  if(hold.err){toast('La IA no pudo revisar la factura ('+hold.err+'). Vuelve a pulsar «Validar con IA»');ao&&ao.scrollIntoView({block:'nearest'});return}
+  if(a===undefined){toast('Primero valida la factura con IA');ao&&ao.scrollIntoView({block:'nearest'});return}
   if(hold.exp&&hold.exp!==JSON.stringify(hold.expFn())){toast('Cambiaste datos de la factura: vuelve a pulsar «Validar con IA»');ao&&ao.scrollIntoView({block:'nearest'});return}
   if(a&&a.estado!=='ok'){const malos=(a.checks||[]).filter(x=>!x.ok).map(x=>x.n+'. '+x.nombre);toast(a.estado==='ilegible'?'La IA no pudo leer la factura: sube un PDF o imagen más nítida':'No se puede enviar: corrige '+(malos.join(', ')||'los errores señalados'));ao&&ao.scrollIntoView({block:'nearest'});return}}
  const d=new FormData(f);s.fac={num:d.get('num').trim(),ctrl:d.get('ctrl').trim(),fecha:d.get('fecha'),tasa:r4(d.get('tasa')),monto:+(+d.get('monto')).toFixed(2),bs:+(+d.get('bs')).toFixed(2),arch:d.get('arch').name,archPath:UP.arch||'',por:emp?'GNO':'proveedor'};s.ai=hold.ai||null;s.estado='enviada';s.motivo='';close();render();toast(emp?'Factura corregida cargada; queda por validar':'Factura enviada a validación')});
