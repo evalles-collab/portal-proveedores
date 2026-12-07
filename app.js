@@ -62,7 +62,7 @@ async function flush(){if(syncing){save();return}if(!SB||!ME)return;syncing=true
  finally{syncing=false;if(pending)save()}}
 async function refresh(){if(!ME||syncing||pending||$('#ov').classList.contains('on')||document.hidden)return;try{await loadAll();render()}catch(e){}}
 setInterval(refresh,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
-async function uploadFiles(f){const up={},prov=(f.querySelector('[name=prov]')||{}).value||f.dataset.prov||(ME.rol==='proveedor'?ME.prov_id:'')||'gno';
+async function uploadFiles(f){const up={};let prov=(f.querySelector('[name=prov]')||{}).value||f.dataset.prov||(ME.rol==='proveedor'?ME.prov_id:'')||'gno';if(prov.startsWith('*'))prov='comun';
  for(const i of f.querySelectorAll('input[type=file]')){const fl=i.files[0];if(!fileOK(fl))continue;const safe=fl.name.normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\w.\-]+/g,'_');
   const path=`${prov}/${today()}/${Date.now().toString(36)}-${safe}`;const {error}=await SB.storage.from('documentos').upload(path,fl,{contentType:fl.type||undefined});if(error)throw error;up[i.name]=path}return up}
 const fileLink=(name,path)=>path?`<button type="button" class="linkbtn" data-act="open" data-path="${esc(path)}">${esc(name)}</button>`:esc(name);
@@ -160,7 +160,7 @@ function close(){$('#ov').classList.remove('on');onSubmit=null;curExp=null}
 const foot=(ok,cls='pri')=>`<div class="foot"><button type="button" class="btn" data-act="close">Cancelar</button><button class="btn ${cls}" type="submit">${ok}</button></div>`;
 const fileOK=f=>f&&f.size>0;
 
-const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['nd','Notas de débito'],['inc','Incidencias']],
+const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  emp:[['res','Bandeja'],['prv','Proveedores'],['exp','Expedientes'],['rel','Relaciones'],['cas','Casos'],['min','Minutas'],['fac','Facturas y pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
 const tabsNow=()=>S.role==='emp'?TABS.emp:(isRU(P(S.prov))?TABS.ru:TABS.prov);
@@ -194,6 +194,22 @@ function minutaBox(m,emp){const pend=(m.acuerdos||[]).filter(a=>a.estado!=='cump
  ${(m.acuerdos||[]).length?`<div class="full"><h3 style="margin:8px 0 6px">Acuerdos</h3><table class="stack"><thead><tr><th>Acuerdo</th><th>Responsable</th><th>Fecha límite</th><th>Estado</th></tr></thead><tbody>${m.acuerdos.map(a=>`<tr><td>${esc(a.texto)}</td><td>${esc(a.resp)}</td><td>${a.fecha?fd(a.fecha):'—'}</td><td>${a.estado==='cumplido'?pill('Cumplido','p-ok'):a.fecha&&dleft(a.fecha)<0?pill('Vencido','p-bad'):pill('Pendiente','p-warn')}</td></tr>`).join('')}</tbody></table></div>`:''}
  ${m.conforme&&m.conforme.comentario?`<div class="info"><b>Comentario del proveedor:</b> ${esc(m.conforme.comentario)}</div>`:''}
  ${m.arch?`<div class="small full">Documento: ${fileLink(m.arch,m.archPath)}</div>`:''}${pend.length&&!emp?'':''}</article>`}
+function minutaGrupo(g){const m=g[0],ok=g.filter(x=>x.conforme),pend=g.filter(x=>!x.conforme);
+ return `<article class="card"><div><div class="mut small">Reunión del ${fd(m.fecha)} · ${esc(m.alcance||'Varios proveedores')} · ${g.length} proveedores</div><h3 style="margin:4px 0">${esc(m.titulo)}</h3>${m.participantes?`<div class="small mut">Participantes: ${esc(m.participantes)}</div>`:''}</div>
+ <div class="acts">${pill(`${ok.length} de ${g.length} confirmaron`,ok.length===g.length?'p-ok':'p-warn')}<button class="btn" data-act="editMin" data-g="${esc(m.grupo)}">Editar</button><button class="btn" data-act="mailMin" data-g="${esc(m.grupo)}">Correo a todos</button></div>
+ ${m.resumen?`<p class="full" style="margin:6px 0">${esc(m.resumen)}</p>`:''}
+ ${(m.acuerdos||[]).length?`<details class="full"><summary>Acuerdos (${m.acuerdos.length})</summary><ul class="ul">${m.acuerdos.map(a=>`<li>${esc(a.texto)} · ${esc(a.resp)}${a.fecha?' · '+fd(a.fecha):''}${a.estado==='cumplido'?' · cumplido':''}</li>`).join('')}</ul></details>`:''}
+ <details class="full"><summary>Quién confirmó (${ok.length}) y quién falta (${pend.length})</summary><ul class="ul">${ok.map(x=>`<li class="p-ok">${esc(P(x.prov).name)} · ${fd(x.conforme.fecha)}${x.conforme.comentario?' · «'+esc(x.conforme.comentario)+'»':''}</li>`).join('')}${pend.map(x=>`<li class="mut">${esc(P(x.prov).name)} · sin confirmar</li>`).join('')}</ul></details>
+ ${m.arch?`<div class="small full">Documento: ${fileLink(m.arch,m.archPath)}</div>`:''}</article>`}
+/* Envía el correo de una minuta a cada proveedor de la lista, uno por uno. */
+function mailBulk(lista){const ej=mailFor('minuta',lista[0]),sin=lista.filter(m=>!firstEmail(P(m.prov)));
+ modal(`<form><h2 style="margin-bottom:6px">Enviar la minuta por correo</h2><p class="small">Se enviará un correo a <b>${lista.length-sin.length} proveedores</b>, cada uno con su nombre en el saludo.${sin.length?` ${sin.length} no tienen correo registrado: ${esc(sin.map(m=>P(m.prov).name).join(', '))}.`:''}</p>
+ <label>Copia<input name="cc" value="${esc(S.cfg.cc||'')}"></label><label>Asunto<input name="subject" value="${esc(ej.subject)}" readonly></label><label>Ejemplo del mensaje<textarea rows="9" readonly>${esc(ej.body)}</textarea></label>
+ <div id="mailmsg" aria-live="polite"></div><div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button><button class="btn pri" type="submit" id="msend">Enviar a ${lista.length-sin.length}</button></div></form>`,async f=>{
+ const cc=new FormData(f).get('cc'),msg=$('#mailmsg'),btn=$('#msend');btn.disabled=true;let ok=0;const err=[];
+ for(const m of lista){const p=P(m.prov);if(!firstEmail(p))continue;const c=mailFor('minuta',m);msg.innerHTML=`<div class="aibox">Enviando ${ok+err.length+1} de ${lista.length-sin.length}…</div>`;
+  try{await fn('correo',{to:c.to,cc,subject:c.subject,body:c.body});ok++;(m.mails=m.mails||[]).push({fecha:today(),asunto:c.subject,via:'correo'})}catch(e){err.push(p.name+' ('+e.message+')')}}
+ save();msg.innerHTML=`<div class="aibox ${err.length?'warn':'ok'}">Enviados: ${ok}.${err.length?' No se pudieron enviar: '+esc(err.join('; ')):''}</div>`;btn.textContent='Listo'})}
 const PVRU={
 inicio(){const p=P(S.prov),ms=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompare(a.fecha)),m=ms[0],ex=expOf(S.prov),ok=ex.filter(r=>['vigente','recibido','porvencer'].includes(dst(r))).length,pct=Math.round(ok/ex.length*100),
   acu=ms.flatMap(x=>(x.acuerdos||[]).filter(a=>a.estado!=='cumplido'&&/prov/i.test(a.resp)).map(a=>({...a,min:x}))),
@@ -217,13 +233,15 @@ cas(){const f=S.kf||'pend',l=S.cas.filter(c=>f==='todos'||(f==='pend'?['recibido
  return `<div class="head"><div><h2>Casos de la red de urgencias</h2><p class="mut small" style="margin:6px 0 0">Cada caso llega con su expediente. Al aprobarlo se crea la solicitud de factura por el monto aprobado, con la tasa BCV del día.</p></div></div>
  <div class="filters" role="group" aria-label="Filtrar casos">${F.map(([k,t])=>`<button data-act="kf" data-v="${k}" aria-pressed="${f===k}">${t} (${k==='todos'?S.cas.length:k==='pend'?S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length:S.cas.filter(c=>c.estado===k).length})</button>`).join('')}</div>
  ${l.length?`<div class="cards">${l.map(c=>casoCard(c,true)).join('')}</div>`:'<div class="empty">No hay casos en este filtro.</div>'}`},
-min(){const l=[...S.mins].sort((a,b)=>b.fecha.localeCompare(a.fecha)),pc=l.filter(m=>!m.conforme).length;
- return `<div class="head"><div><h2>Minutas</h2><p class="mut small" style="margin:6px 0 0">${l.length} minutas · ${pc} sin confirmar por el proveedor.</p></div><button class="btn pri" data-act="editMin">Nueva minuta</button></div>
- ${l.length?`<div class="cards">${l.map(m=>minutaBox(m,true)).join('')}</div>`:'<div class="empty">Todavía no hay minutas.</div>'}`}
+min(){const sueltas=S.mins.filter(m=>!m.grupo),grupos=Object.values(S.mins.filter(m=>m.grupo).reduce((a,m)=>((a[m.grupo]=a[m.grupo]||[]).push(m),a),{}));
+ const items=[...sueltas.map(m=>({f:m.fecha,h:minutaBox(m,true)})),...grupos.map(g=>({f:g[0].fecha,h:minutaGrupo(g)}))].sort((a,b)=>b.f.localeCompare(a.f)),pc=S.mins.filter(m=>!m.conforme).length;
+ return `<div class="head"><div><h2>Minutas</h2><p class="mut small" style="margin:6px 0 0">${items.length} minutas · ${pc} lecturas sin confirmar.</p></div><button class="btn pri" data-act="editMin">Nueva minuta</button></div>
+ ${items.length?`<div class="cards">${items.map(x=>x.h).join('')}</div>`:'<div class="empty">Todavía no hay minutas.</div>'}`}
 };
 
 /* ---------- Vista proveedor ---------- */
 const PV={
+min(){return PVRU.min()},
 cob(){const p=P(S.prov),l=p.cob||[],{t,c}=cobTot(p),pct=t?Math.round(c/t*100):0,e=last(p),a=e&&e.areas.find(x=>x.a==='Zonas de cobertura');
  return `<div class="head"><div><h2>Zonas de cobertura</h2><p class="mut small" style="margin:6px 0 0">Las parroquias donde prestas servicio, según la hoja de cobertura que llenas por estado. Mantenerla completa cuenta en tu evaluación.</p><p class="mut small" style="margin:4px 0 0">${cobFecha()}</p></div></div>
  <div class="grid2"><div class="panel"><h3>Avance de tu hoja</h3>${l.length?`<p style="margin:10px 0 0"><b>${c} de ${t} parroquias llenadas</b> (${pct} %)</p><div class="prog"><i style="width:${pct}%"></i></div>`:'<p class="mut">Todavía no has llenado la hoja de zonas de cobertura.</p>'}</div>
@@ -483,22 +501,26 @@ revCaso(e){const c=S.cas.find(x=>x.id===e.dataset.id),p=P(c.prov),ver=e.dataset.
   if(!S.sols.some(s=>s.caso===c.id)){const t=rateFor(today());sol={id:nextId('SF'),prov:c.prov,caso:c.id,rel:'',concepto:`el caso ${c.caso} (${c.servicio}, ${fd(c.fecha)})`,monto:c.aprobado,estado:'pendiente',fecha:today(),tasa:t};S.sols.push(sol)}}
  render();if(d.get('mail'))mailModal(sol?'solicitud':'casoEstado',sol||c);else{close();toast(sol?`Caso aprobado. Solicitud ${sol.id} creada`:'Revisión guardada')}},true);
  if(!ver){const f=$('#modal form'),sy=()=>{$('#kap').hidden=f.querySelector('[name=st]').value!=='aprobado'};f.addEventListener('change',sy);sy()}},
-editMin(e){const m0=e&&e.dataset&&e.dataset.id?S.mins.find(x=>x.id===e.dataset.id):null,m=m0||{acuerdos:[]};
- const ru=[...S.provs].filter(isRU).sort((a,b)=>a.name.localeCompare(b.name)),all=ru.length?ru:[...S.provs].sort((a,b)=>a.name.localeCompare(b.name));
+editMin(e){const gid=e&&e.dataset&&e.dataset.g,grupo=gid?S.mins.filter(x=>x.grupo===gid):null,m0=grupo?grupo[0]:e&&e.dataset&&e.dataset.id?S.mins.find(x=>x.id===e.dataset.id):null,m=m0||{acuerdos:[]};
+ const all=[...S.provs].sort((a,b)=>a.name.localeCompare(b.name)),nRU=all.filter(isRU).length,nAPH=all.length-nRU;
  const row=(a,i)=>`<div class="form ac" style="grid-template-columns:minmax(0,3fr) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end"><label>Acuerdo<input name="at${i}" value="${esc(a.texto||'')}"></label><label>Responsable<select name="ar${i}"><option ${a.resp==='Proveedor'?'selected':''}>Proveedor</option><option ${a.resp==='Grupo Nueve Once'?'selected':''}>Grupo Nueve Once</option></select></label><label>Fecha límite<input type="date" name="af${i}" value="${a.fecha||''}"></label><label class="chk" style="margin-bottom:12px"><input type="checkbox" name="ac${i}" ${a.estado==='cumplido'?'checked':''}><span>Cumplido</span></label></div>`;
  modal(`<form class="form"><h2 class="full" style="margin-bottom:12px">${m0?'Editar minuta':'Nueva minuta'}</h2>
- <label class="full">Proveedor<select name="prov" ${m0?'disabled':''}>${all.map(p=>`<option value="${esc(p.id)}" ${p.id===m.prov?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>
+ <label class="full">Enviar a<select name="prov" ${m0?'disabled':''}>${grupo?`<option value="*grupo">${esc(m.alcance||'Varios proveedores')} (${grupo.length})</option>`:`<optgroup label="Varios a la vez"><option value="*todos">Todos los proveedores (${all.length})</option>${nAPH&&nRU?`<option value="*aph">Todos APH (${nAPH})</option>`:''}${nRU?`<option value="*ru">Toda la red de urgencias (${nRU})</option>`:''}</optgroup><optgroup label="Un proveedor">${all.map(p=>`<option value="${esc(p.id)}" ${p.id===m.prov?'selected':''}>${esc(p.name)}</option>`).join('')}</optgroup>`}</select></label>
  <label>Fecha de la reunión<input type="date" name="fecha" required value="${m.fecha||today()}"></label><label>Título<input name="titulo" required value="${esc(m.titulo||'')}" placeholder="Ej.: Reunión de seguimiento de noviembre"></label>
  <label class="full">Participantes<input name="part" value="${esc(m.participantes||'')}"></label>
  <label class="full">Resumen<textarea name="res" rows="3">${esc(m.resumen||'')}</textarea></label>
  <div class="full" id="acus">${[...(m.acuerdos||[]),{},{}].map(row).join('')}</div>
  <label class="full">Documento de la minuta firmada (opcional)<input type="file" name="arch" accept=".pdf,image/*"></label>
- <label class="chk full"><input type="checkbox" name="mail" checked><span>Preparar el correo al proveedor</span></label><div class="full">${foot(m0?'Guardar cambios':'Publicar minuta')}</div></form>`,f=>{
+ <label class="chk full"><input type="checkbox" name="mail" checked><span>Preparar el correo ${grupo?'a todos':'al proveedor'}</span></label><div class="full">${foot(m0?'Guardar cambios':'Publicar minuta')}</div></form>`,f=>{
  const d=new FormData(f),acuerdos=[];let i=0;while(f.querySelector(`[name=at${i}]`)){const t=d.get('at'+i).trim();if(t)acuerdos.push({texto:t,resp:d.get('ar'+i),fecha:d.get('af'+i)||'',estado:d.get('ac'+i)?'cumplido':'pendiente'});i++}
  const a=d.get('arch'),base={fecha:d.get('fecha'),titulo:d.get('titulo').trim(),participantes:d.get('part').trim(),resumen:d.get('res').trim(),acuerdos,...(fileOK(a)?{arch:a.name,archPath:UP.arch||''}:{})};
- let mm=m0;if(m0)Object.assign(m0,base);else{mm={id:nextId('MI'),prov:d.get('prov'),...base,conforme:null,fpub:today()};S.mins.push(mm)}
+ if(grupo){grupo.forEach(x=>Object.assign(x,structuredClone(base)));render();if(d.get('mail'))mailBulk(grupo);else{close();toast('Minuta actualizada para '+grupo.length+' proveedores')}return}
+ const dest=d.get('prov');if(dest&&dest.startsWith('*')){const sel=dest==='*ru'?all.filter(isRU):dest==='*aph'?all.filter(p=>!isRU(p)):all,g=nextId('MG'),alcance={'*todos':'Todos los proveedores','*aph':'Todos APH','*ru':'Red de urgencias'}[dest];
+  const lista=sel.map(p=>({id:nextId('MI'),prov:p.id,grupo:g,alcance,...structuredClone(base),conforme:null,fpub:today()}));S.mins.push(...lista);render();if(d.get('mail'))mailBulk(lista);else{close();toast(`Minuta publicada para ${lista.length} proveedores`)}return}
+ let mm=m0;if(m0)Object.assign(m0,base);else{mm={id:nextId('MI'),prov:dest,...base,conforme:null,fpub:today()};S.mins.push(mm)}
  render();if(d.get('mail'))mailModal('minuta',mm);else{close();toast(m0?'Minuta actualizada':'Minuta publicada')}},true);
  const f=$('#modal form');if(!m0){const ps=f.querySelector('[name=prov]');f.dataset.prov=ps.value;ps.addEventListener('change',()=>f.dataset.prov=ps.value)}else f.dataset.prov=m0.prov},
+mailMin(e){mailBulk(S.mins.filter(x=>x.grupo===e.dataset.g))},
 okMin(e){const m=S.mins.find(x=>x.id===e.dataset.id);modal(`<form><h2 style="margin-bottom:8px">Confirmar lectura</h2><p>${esc(m.titulo)} · ${fd(m.fecha)}</p><label>Comentario (opcional)<textarea name="c" rows="3"></textarea></label>${foot('Confirmo que leí la minuta','ok')}</form>`,f=>{m.conforme={fecha:today(),comentario:new FormData(f).get('c').trim()};close();render();toast('Lectura confirmada')})},
 newProv(){const n=Math.max(0,...S.provs.map(p=>+(String(p.id).split('-')[1])||0))+1,id='PROV-'+String(n).padStart(3,'0');
  modal(`<form class="form"><h2 class="full" style="margin-bottom:12px">Nuevo proveedor</h2>
