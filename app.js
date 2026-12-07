@@ -26,7 +26,7 @@ const TBL={provs:'proveedores',recs:'recaudos',rels:'relaciones',sols:'solicitud
 const idOf=(k,x)=>k==='recs'?x.uid:x.id,provOf=(k,x)=>k==='provs'?x.id:x.prov;
 let SB=null,ME=null,SESSION=null,synced={},catSynced='',syncing=false,pending=false,UP={},MP='';
 const authH=()=>({'Content-Type':'application/json',Authorization:'Bearer '+(SESSION&&SESSION.access_token)});
-async function fnSb(name,body){const {data,error}=await SB.functions.invoke(name,{body});if(error){let msg=error.message;try{const j=await error.context.json();msg=j.error||msg}catch(_){}throw new Error(msg)}return data}
+async function fnSb(name,body){const {data,error}=await SB.functions.invoke(name,{body});if(error){let msg=error.message;const st=error.context&&error.context.status;try{const j=await error.context.json();msg=j.error||msg}catch(_){if(st===546||st===504)msg='el servicio tardó demasiado en responder; intenta de nuevo';else if(st)msg='error '+st+' del servicio'}throw new Error(msg)}return data}
 /* Todas las funciones del portal corren en Supabase (Edge Functions). */
 async function fn(name,body){return fnSb(name,body)}
 function screen(id){['loading','login','recovery','noaccess','app'].forEach(s=>{const el=document.getElementById('s-'+s);if(el)el.hidden=s!==id})}
