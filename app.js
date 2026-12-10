@@ -256,11 +256,31 @@ let VALHTML=null,VALPATH=null;
 const VAL_HDR=['Proveedor','Archivo de relación','Fecha del Servicio','N° Caso','Cédula Paciente','Nombre Paciente','Tipo de Servicio','Turno','Clasificación según Distancia','Monto USD','Cédula Titular','Nombre Titular','Fecha de aprobación','Clave (no editar)'];
 const VAL_HIST_URL='https://docs.google.com/spreadsheets/d/portal-casos-aprobados-gno/edit';
 function valDoc(h){const b=`<script>window.claude={use:async function(n){var p=window.parent&&window.parent.__valBridge;return p?p(n,window):null}};try{localStorage.setItem('validador_drive_url_v1','${VAL_HIST_URL}')}catch(e){}<\/script><style>#drive-url-input,#drive-clear-btn{display:none!important}</style>`;
- h=h.replace('const filename = `relacion_corregida_','window.__valRf=rf.fileName;const filename = `relacion_corregida_')
+ h=h.replace('const filename = `relacion_corregida_','window.__valRf=rf.fileName;try{const _p=window.parent&&window.parent.__valPend,_l=rf.providerConfirmed||rf.providerRaw||rf.fileName,_s=semanaRelacionOf(rf),_r=(rf._results||[]);if(_p)_p({archivo:rf.fileName,filas:_r.filter(isUnresolved).map(x=>({key:driveKeyOfRow(x.row),vals:buildErrorRow(x,_l,_s)})),todas:_r.map(x=>driveKeyOfRow(x.row))})}catch(_e){console.error(_e)}const filename = `relacion_corregida_')
   .replace(/Drive conectado:/g,'Historial del portal conectado:').replace(/no se pudo guardar en Drive:/g,'no se pudo guardar en el historial del portal:').replace(/`Drive: \$\{dr\.added\}/g,'`Historial del portal: ${dr.added}').replace(/'Drive: esta relación/g,"'Historial: esta relación").replace('Historial de casos aprobados (Google Drive / archivo)','Historial de casos aprobados (portal)').replace('Pega el enlace de la <b>Hoja de cálculo de Google</b> donde se guardan los casos ya aprobados.','En el portal este historial se conecta solo: son los casos aprobados guardados en el portal.').replace(' y cada vez que generes una relación corregida se agregan ahí',' y cada vez que generes una relación corregida se agregan al portal');
  return /<head[^>]*>/i.test(h)?h.replace(/<head[^>]*>/i,m=>m+b):b+h}
+/* Casos pendientes por auditar: filas «sin resolver» (Pendiente o No aprobado) de cada relación corregida generada,
+   en el formato del reporte «PENDIENTES POR AUDITAR» de la herramienta. Se guardan en casos_pendientes y se
+   descargan en Excel. Si el caso luego se resuelve (otra corregida lo aprueba) queda marcado como resuelto. */
+window.__valPend=async o=>{try{const relId=(S.valMap||{})[o.archivo]||null,r=relId&&S.rels.find(x=>x.id===relId),T=()=>SB.from('casos_pendientes'),now=new Date().toISOString(),por=(SESSION&&SESSION.user&&SESSION.user.email)||'';
+ const pend=new Set(o.filas.map(f=>f.key));
+ const filas=o.filas.map(f=>{const cols=Object.keys(f.vals),pv=r?r.prov:(S.provs.find(x=>valN(x.name)===valN(f.vals['Proveedor']))||{}).id||null;
+  return{id:f.key,prov_id:pv,data:{cols,vals:cols.map(c=>f.vals[c]==null?'':f.vals[c]),rel:relId,sem:r?r.sem:'',archivo:o.archivo,at:now,por,resuelto:null}}});
+ if(filas.length){const {error}=await T().upsert(filas,{onConflict:'id'});if(error)throw error}
+ const ok=[...new Set(o.todas)].filter(k=>!pend.has(k));
+ for(let i=0;i<ok.length;i+=200){const {data}=await T().select('id,prov_id,data').in('id',ok.slice(i,i+200));for(const x of data||[])if(!x.data.resuelto){x.data.resuelto=now;await T().update({data:x.data}).eq('id',x.id)}}
+ await valPendCont();if(filas.length)toast(`${filas.length} caso(s) pendientes guardados para el reporte`)}catch(e){console.error(e);toast('No se pudieron guardar los casos pendientes: '+(e.message||e))}};
+async function valPendTodos(){const out=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('casos_pendientes').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;out.push(...data);if(data.length<1000)break}return out}
+async function valPendCont(){try{const l=await valPendTodos();S.valPend2=l;const n=l.filter(x=>!x.data.resuelto).length,h=$('#valpendn');if(h)h.textContent=n;const sel=$('[data-vpsem]');if(sel){const ms=[...new Set(l.map(x=>valMesSem(x)))].sort().reverse();const cur=sel.value;sel.innerHTML='<option value="">Todas las semanas</option>'+ms.map(m=>`<option ${m===cur?'selected':''}>${esc(m)}</option>`).join('')}}catch(e){const h=$('#valpendn');if(h)h.textContent='—'}}
+const valMesSem=x=>{const c=x.data.cols||[],v=x.data.vals||[];const g=k=>v[c.indexOf(k)]||'';return `${g('Mes')} · semana ${g('Semana de relacion')}`.trim()};
+async function valPendExcel(){const btn=$('[data-act=valPendXls]');try{if(btn)btn.disabled=true;await loadXLSX();const l=S.valPend2||await valPendTodos(),sem=($('[data-vpsem]')||{}).value||'',res=($('[data-vpres]')||{}).checked;
+ const f=l.filter(x=>(res||!x.data.resuelto)&&(!sem||valMesSem(x)===sem));if(!f.length){toast('No hay casos pendientes con ese filtro');return}
+ const C=f.reduce((m,x)=>(x.data.cols||[]).length>m.length?x.data.cols:m,[]),cols=C.concat(res?['Resuelto']:[]);f.sort((a,b)=>{const ia=C.indexOf('Proveedor'),ib=C.indexOf('Fecha');return String(a.data.vals[ia]).localeCompare(String(b.data.vals[ia]),'es')||String(a.data.vals[ib]).split('/').reverse().join('').localeCompare(String(b.data.vals[ib]).split('/').reverse().join(''))});
+ const rows=f.map(x=>{const o={};x.data.cols.forEach((c,i)=>o[c]=x.data.vals[i]);if(res)o['Resuelto']=x.data.resuelto?fd(x.data.resuelto.slice(0,10)):'';return cols.map(c=>o[c]??'')});
+ const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:/Detalle|SOLICITUD|ESTATUS|Nombre/.test(c)?40:16}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'PENDIENTES POR AUDITAR');
+ XLSX.writeFile(wb,`pendientes_por_auditar_${today()}.xlsx`);toast(`Excel descargado: ${rows.length} caso(s)`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}finally{if(btn)btn.disabled=false}}
 window.__valBridge=(n,win)=>n==='downloads'?{save:o=>valGuardar(o,win)}:n==='mcp'?{callTool:(srv,tool,inp)=>valHist(tool,inp,win)}:null;
-function valConectarHist(){const fr=$('#valframe');if(!fr)return;let k=0;const t=setInterval(()=>{const d=fr.contentDocument,b=d&&d.getElementById('drive-connect-btn'),i=d&&d.getElementById('drive-url-input');
+function valConectarHist(){const fr=$('#valframe');if(!fr)return;valPendCont();let k=0;const t=setInterval(()=>{const d=fr.contentDocument,b=d&&d.getElementById('drive-connect-btn'),i=d&&d.getElementById('drive-url-input');
  if(b||++k>40){clearInterval(t);if(b){if(i)i.value=VAL_HIST_URL;b.click()}}},250)}
 function valDescargar(data,name){const u=URL.createObjectURL(data),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(u);a.remove()},800)}
 async function valGuardar({filename,data},win){const relId=/^relacion_corregida_/.test(filename)&&win.__valRf?(S.valMap||{})[win.__valRf]:null,r=relId&&S.rels.find(x=>x.id===relId);
@@ -271,14 +291,14 @@ async function valGuardar({filename,data},win){const relId=/^relacion_corregida_
  const dt=new DataTransfer();dt.items.add(f);inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}));
  toast('Relación corregida lista para cargar en '+r.id+': revisa la tasa y guarda')}
 const valN=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\b(C\.?\s?A|S\.?\s?A|COMPAÑIA ANONIMA)\b\.?/g,'').replace(/[^A-Z0-9]+/g,' ').trim();
-async function valHist(tool,inp,win){const T=SB.from('casos_aprobados');
+async function valHist(tool,inp,win){const T=()=>SB.from('casos_aprobados');
  if(tool==='get_spreadsheet')return{sheets:[{properties:{title:'Aprobados',sheetId:0}}]};
- if(tool==='get_values'){const rows=[];for(let i=0;;i+=1000){const {data,error}=await T.select('data').order('id').range(i,i+999);if(error)throw{code:'tool_error',message:error.message};rows.push(...data.map(x=>x.data.vals));if(data.length<1000)break}
+ if(tool==='get_values'){const rows=[];for(let i=0;;i+=1000){const {data,error}=await T().select('data').order('id').range(i,i+999);if(error)throw{code:'tool_error',message:error.message};rows.push(...data.map(x=>x.data.vals));if(data.length<1000)break}
   S.valHistN=rows.length;const h=$('#valhist');if(h)h.textContent=rows.length;return{values:[VAL_HDR,...rows]}}
  if(tool==='append_values'){const relId=win&&win.__valRf?(S.valMap||{})[win.__valRf]:null,r=relId&&S.rels.find(x=>x.id===relId);
   const filas=(inp.values||[]).filter(v=>v&&v.length>=14&&v[13]&&v[13]!=='Clave (no editar)').map(v=>{const pv=r?r.prov:(S.provs.find(x=>valN(x.name)===valN(v[0]))||{}).id||null;
    return{id:String(v[13]),prov_id:pv,data:{vals:v,rel:r?r.id:null,prov:pv,at:new Date().toISOString(),por:(SESSION&&SESSION.user&&SESSION.user.email)||''}}});
-  if(filas.length){const {error}=await T.upsert(filas,{onConflict:'id',ignoreDuplicates:true});if(error)throw{code:'tool_error',message:error.message}}
+  if(filas.length){const {error}=await T().upsert(filas,{onConflict:'id',ignoreDuplicates:true});if(error)throw{code:'tool_error',message:error.message}}
   S.valHistN=(S.valHistN||0)+filas.length;const h=$('#valhist');if(h)h.textContent=S.valHistN;return{updates:{updatedRows:filas.length}}}
  throw{code:'tool_error',message:'operación no disponible en el portal: '+tool}}
 /* Relaciones que los proveedores subieron al portal, para pasarlas al validador sin descargarlas. */
@@ -290,6 +310,9 @@ function valRelsHTML(){const l=relsConArchivo();if(!l.length)return '<h3>Relacio
  <p class="small mut" style="margin:6px 0 8px">Marca las relaciones de la semana y pulsa «Pasar al validador»: se agregan como si las hubieras subido en el paso 2. Carga antes el maestro del mes en el paso 1.</p>
  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:4px 16px">${del.map(r=>`<label class="chk"><input type="checkbox" data-vrel value="${esc(r.id)}" ${(S.valSel||[]).includes(r.id)?'checked':''}><span>${esc(P(r.prov).name)} <span class="mut small">· ${esc((RST[r.estado]||[r.estado])[0])}${r.corrPath?' · con corregida':''}</span></span></label>`).join('')}</div>
  <p class="small mut" style="margin:8px 0 0">Historial de casos aprobados en el portal: <b id="valhist">${S.valHistN==null?'…':S.valHistN}</b>. La herramienta lo usa para marcar los casos que ya se aprobaron (facturados) en otra relación, y le agrega los aprobados cada vez que generas una relación corregida.</p>
+ <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between">
+  <div><b>Casos pendientes por auditar: <span id="valpendn">…</span></b><div class="small mut">Se guardan solos al generar cada relación corregida (casos en Pendiente o No aprobado). Si luego se aprueban, quedan como resueltos.</div></div>
+  <div class="btns"><select data-vpsem aria-label="Semana de relación"><option value="">Todas las semanas</option></select><label class="chk" style="margin:0"><input type="checkbox" data-vpres><span>Incluir resueltos</span></label><button class="btn pri" data-act="valPendXls">Descargar Excel</button></div></div>
  <div id="valmsg" aria-live="polite"></div>`}
 async function pasarAlValidador(ids){const fr=$('#valframe'),msg=$('#valmsg');
  if(!fr||!fr.contentDocument){toast('Primero carga la herramienta del validador');return}
@@ -592,6 +615,7 @@ newPago(e){const pre=e&&e.dataset&&e.dataset.sol?S.sols.find(x=>x.id===e.dataset
  const tot=()=>{const tp=r4(q('tp').value),sel=[...f.querySelectorAll('[name=ps]:checked')].map(x=>S.sols.find(s=>s.id===x.value));const usd=sel.reduce((t,x)=>t+x.monto,0),b=sel.reduce((t,x)=>t+Math.round(x.monto*tp*100)/100,0),dif=sel.reduce((t,x)=>{const v=Math.round(x.monto*(tp-teDe(x))*100)/100;return t+(v>0?v:0)},0);
   $('#ptot').innerHTML=sel.length?`<div class="aibox ok"><b>Total a pagar: ${bs(b)}</b> · ${money(usd)} × ${nf(tp,4)}${dif>0?`<br>Notas de débito a solicitar: ${bs(dif)}`:'<br>Sin diferencial cambiario'}</div>`:''};
  q('prov').addEventListener('change',lista);f.addEventListener('input',tot);f.addEventListener('change',e=>{if(e.target.name==='ps')tot()});lista()},
+valPendXls(){valPendExcel()},
 valTodas(){const cb=[...document.querySelectorAll('[data-vrel]')],all=cb.every(c=>c.checked);cb.forEach(c=>c.checked=!all);S.valSel=cb.filter(c=>c.checked).map(c=>c.value)},
 valPasar(){pasarAlValidador([...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value))},
 valRel(e){S.valPend=[e.dataset.id];S.tab='val';const fr=$('#valframe');if(fr&&VALPATH===(S.cfg.validador||{}).path){pasarAlValidador(S.valPend);S.valPend=null;return}render()},
@@ -944,7 +968,7 @@ document.addEventListener('submit',async ev=>{ev.preventDefault();if(!onSubmit)r
  const btn=f.querySelector('button[type=submit]');UP={};if([...f.querySelectorAll('input[type=file]')].some(i=>fileOK(i.files[0]))){if(btn){btn.disabled=true;btn.dataset.t=btn.textContent;btn.textContent='Subiendo archivo…'}try{UP=await uploadFiles(f)}catch(e){toast('No se pudo subir el archivo: '+(e.message||e));if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}return}if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}}
  cb(f)});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape')close()});
-document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-vsem]')){S.vsem=t.value;S.valSel=[];const v=$('#valrels');if(v)v.innerHTML=valRelsHTML()}else if(t.matches&&t.matches('[data-vrel]'))S.valSel=[...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value)});
+document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-vsem]')){S.vsem=t.value;S.valSel=[];const v=$('#valrels');if(v){v.innerHTML=valRelsHTML();valPendCont()}}else if(t.matches&&t.matches('[data-vrel]'))S.valSel=[...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value)});
 document.addEventListener('change',async ev=>{const t=ev.target;if(!t.matches||!t.matches('[data-valup]'))return;const f=t.files&&t.files[0];if(!f)return;
  if(!/\.html?$/i.test(f.name)){toast('Elige el archivo HTML del validador');return}
  try{toast('Subiendo el validador…');const path=`gno/validador/${Date.now()}-validador.html`;const {error}=await SB.storage.from('documentos').upload(path,f,{contentType:'text/html'});if(error)throw error;
