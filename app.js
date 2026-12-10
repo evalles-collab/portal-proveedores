@@ -168,7 +168,7 @@ const fileOK=f=>f&&f.size>0;
 
 const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
- emp:[['res','Bandeja'],['prv','Proveedores'],['exp','Expedientes'],['rel','Relaciones'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
+ emp:[['res','Bandeja'],['prv','Proveedores'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
 const tabsNow=()=>S.role==='emp'?TABS.emp:(isRU(P(S.prov))?TABS.ru:TABS.prov);
 function counts(){if(S.role==='prov')return{pag:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,cas:mine(S.cas).filter(c=>c.estado==='devuelto').length,min:mine(S.mins).filter(m=>!m.conforme).length,exp:expOf(S.prov).filter(r=>['rechazado','vencido','porvencer'].includes(dst(r))).length,rel:mine(S.rels).filter(r=>r.estado==='devuelta').length,fac:mine(S.sols).filter(s=>s.estado==='pendiente'||s.estado==='rechazada').length,nd:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,inc:mine(S.incs).filter(i=>i.estado==='esperando').length};
  return{pag:S.sols.filter(s=>s.estado==='validada').length,cas:S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length,exp:S.recs.filter(r=>r.rev==='pendiente').length,rel:S.rels.filter(r=>r.estado==='revision'||r.estado==='recibida').length,fac:S.sols.filter(s=>s.estado==='enviada').length,nd:S.nds.filter(n=>n.estado==='enviada').length,inc:S.incs.filter(i=>i.estado==='abierta').length}}
@@ -179,6 +179,8 @@ function render(){if(!ME)return;
  if(!tabsNow().some(t=>t[0]===S.tab))S.tab=tabsNow()[0][0];
  const c=counts();
  $('#tabs').innerHTML=tabsNow().map(([k,t])=>`<button class="tab" role="tab" id="t-${k}" aria-selected="${S.tab===k}" data-act="tab" data-v="${k}">${t}${c[k]?`<span class="cnt">${c[k]}</span>`:''}</button>`).join('');
+ // En el validador no se vuelve a dibujar la vista: se perdería lo que el usuario tiene cargado en la herramienta.
+ if(S.role==='emp'&&S.tab==='val'&&$('#valframe')&&(S.cfg.validador||{}).path===VALPATH){save();return}
  $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
 }
 
@@ -245,7 +247,17 @@ min(){const l=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompare(a.fecha));
  return `<div class="head"><div><h2>Minutas</h2><p class="mut small" style="margin:6px 0 0">Acuerdos de las reuniones con Grupo Nueve Once. Confirma que leíste cada minuta y cumple los acuerdos a tu cargo.</p></div></div>
  ${l.length?`<div class="cards">${l.map(m=>minutaBox(m,false)).join('')}</div>`:'<div class="empty">Todavía no hay minutas.</div>'}`}
 };
-const EVPAG={pag(){const q=(S.pq||'').toLowerCase(),l=[...S.pags].filter(g=>!q||P(g.prov).name.toLowerCase().includes(q)||(g.ref||'').toLowerCase().includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha)||P(a.prov).name.localeCompare(P(b.prov).name)),porPagar=S.sols.filter(s=>s.estado==='validada');
+/* Validador de relaciones: herramienta propia del equipo (HTML), guardada en el almacenamiento privado (carpeta gno/, solo equipo interno). */
+let VALHTML=null,VALPATH=null;
+async function cargarValidador(){const v=S.cfg.validador,box=$('#valbox');if(!box)return;if(!v||!v.path){box.innerHTML='<div class="empty">Todavía no se ha cargado la herramienta. Usa «Cargar o actualizar herramienta» y elige el archivo HTML del validador.</div>';return}
+ try{if(VALPATH!==v.path){box.innerHTML='<div class="aibox">Cargando el validador…</div>';const {data,error}=await SB.storage.from('documentos').createSignedUrl(v.path,300);if(error||!data)throw error||new Error('sin enlace');const r=await fetch(data.signedUrl);if(!r.ok)throw new Error('HTTP '+r.status);VALHTML=await r.text();VALPATH=v.path}
+  if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=VALHTML}}
+ catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
+const EVPAG={val(){const v=S.cfg.validador;setTimeout(cargarValidador,0);
+ return `<div class="head"><div><h2>Validador de relaciones</h2><p class="mut small" style="margin:6px 0 0">Herramienta del equipo para cruzar las relaciones de servicio con el maestro del mes, el baremo de tarifas y el despacho (Data SIGNO). Solo la ve el equipo interno.${v&&v.fecha?` Versión cargada el ${fd(v.fecha)}${v.nombre?' ('+esc(v.nombre)+')':''}.`:''}</p></div>
+ <div class="btns"><label class="btn">Cargar o actualizar herramienta<input type="file" accept=".html,text/html" data-valup hidden></label>${v&&v.path?'<button class="btn" data-act="valWin">Abrir en ventana aparte</button>':''}</div></div>
+ <div id="valbox"></div>`},
+pag(){const q=(S.pq||'').toLowerCase(),l=[...S.pags].filter(g=>!q||P(g.prov).name.toLowerCase().includes(q)||(g.ref||'').toLowerCase().includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha)||P(a.prov).name.localeCompare(P(b.prov).name)),porPagar=S.sols.filter(s=>s.estado==='validada');
  const fechas=[...new Set(l.map(g=>g.fecha))];
  return `<div class="head"><div><h2>Pagos</h2><p class="mut small" style="margin:6px 0 0">Registra cada pago con sus facturas, la tasa BCV del día y el comprobante. El proveedor lo ve en su pestaña Pagos y desde ahí carga la nota de débito si corresponde.</p></div><button class="btn pri" data-act="newPago">Registrar pago</button></div>
  <div class="grid2"><div class="panel"><h3>Facturas listas por pagar</h3><p style="margin:10px 0 0"><b style="font-size:26px">${porPagar.length}</b> · ${money(porPagar.reduce((t,s)=>t+s.monto,0))}</p>${porPagar.length?`<p class="small">${[...new Set(porPagar.map(s=>P(s.prov).name))].slice(0,6).map(esc).join(' · ')}${new Set(porPagar.map(s=>s.prov)).size>6?' …':''}</p>`:''}</div>
@@ -525,6 +537,7 @@ newPago(e){const pre=e&&e.dataset&&e.dataset.sol?S.sols.find(x=>x.id===e.dataset
  const tot=()=>{const tp=r4(q('tp').value),sel=[...f.querySelectorAll('[name=ps]:checked')].map(x=>S.sols.find(s=>s.id===x.value));const usd=sel.reduce((t,x)=>t+x.monto,0),b=sel.reduce((t,x)=>t+Math.round(x.monto*tp*100)/100,0),dif=sel.reduce((t,x)=>{const v=Math.round(x.monto*(tp-teDe(x))*100)/100;return t+(v>0?v:0)},0);
   $('#ptot').innerHTML=sel.length?`<div class="aibox ok"><b>Total a pagar: ${bs(b)}</b> · ${money(usd)} × ${nf(tp,4)}${dif>0?`<br>Notas de débito a solicitar: ${bs(dif)}`:'<br>Sin diferencial cambiario'}</div>`:''};
  q('prov').addEventListener('change',lista);f.addEventListener('input',tot);f.addEventListener('change',e=>{if(e.target.name==='ps')tot()});lista()},
+valWin(){if(!VALHTML){toast('El validador aún no ha cargado');return}const u=URL.createObjectURL(new Blob([VALHTML],{type:'text/html'}));window.open(u,'_blank');setTimeout(()=>URL.revokeObjectURL(u),60000)},
 mailPago(e){mailModal('pago',S.pags.find(g=>g.id===e.dataset.id))},
 borrar(e){if(S.role!=='emp')return;const k=e.dataset.k,g=e.dataset.g,lista=g?S[k].filter(x=>x.grupo===g):S[k].filter(x=>x.id===e.dataset.id);if(!lista.length)return;const o=lista[0];
  let que='',aviso='',bloqueo='';
@@ -873,6 +886,10 @@ document.addEventListener('submit',async ev=>{ev.preventDefault();if(!onSubmit)r
  const btn=f.querySelector('button[type=submit]');UP={};if([...f.querySelectorAll('input[type=file]')].some(i=>fileOK(i.files[0]))){if(btn){btn.disabled=true;btn.dataset.t=btn.textContent;btn.textContent='Subiendo archivo…'}try{UP=await uploadFiles(f)}catch(e){toast('No se pudo subir el archivo: '+(e.message||e));if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}return}if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}}
  cb(f)});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape')close()});
+document.addEventListener('change',async ev=>{const t=ev.target;if(!t.matches||!t.matches('[data-valup]'))return;const f=t.files&&t.files[0];if(!f)return;
+ if(!/\.html?$/i.test(f.name)){toast('Elige el archivo HTML del validador');return}
+ try{toast('Subiendo el validador…');const path=`gno/validador/${Date.now()}-validador.html`;const {error}=await SB.storage.from('documentos').upload(path,f,{contentType:'text/html'});if(error)throw error;
+  S.cfg.validador={path,nombre:f.name,fecha:today()};VALPATH=null;VALHTML=null;const fr=$('#valframe');if(fr)fr.remove();render();toast('Validador actualizado')}catch(e){toast('No se pudo subir: '+(e.message||e))}});
 document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;if(k==='pq'){const pos=ev.target.selectionStart;render();const i=document.querySelector('[data-in=pq]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}return}const b=$('#provBody');if(b)b.innerHTML=provRows();if($('#accBody'))renderUsers()});
 $('#provSel').addEventListener('change',e=>{S.prov=e.target.value;render()});
 $('#loginForm').addEventListener('submit',async ev=>{ev.preventDefault();const d=new FormData(ev.target),m=$('#loginMsg'),b=ev.target.querySelector('button[type=submit]');b.disabled=true;m.textContent='Entrando…';m.className='small mut';
