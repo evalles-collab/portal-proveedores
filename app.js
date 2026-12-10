@@ -19,10 +19,10 @@ const pill=(t,c)=>`<span class="pill ${c}">${esc(t)}</span>`;
 let RK=[];
 function rateOn(d){let r=null;for(const k of RK){if(k<=d)r={d:k,v:DATA.rates[k]};else break}return r}
 
-let S={role:'prov',prov:'',tab:'inicio',incF:'activas',expF:'con',q:'',fc:'',fe:'',fs:'',so:'',aq:'',af:'',provs:[],recs:[],rels:[],sols:[],nds:[],cas:[],mins:[],kf:'pend',fk:'',incs:[],cfg:{razon:'GRUPO NUEVE ONCE, C.A.',rif:'',cc:'',firma:'Cuentas por pagar · Grupo Nueve Once'}};
+let S={role:'prov',prov:'',tab:'inicio',incF:'activas',expF:'con',q:'',fc:'',fe:'',fs:'',so:'',aq:'',af:'',provs:[],recs:[],rels:[],sols:[],nds:[],cas:[],mins:[],pags:[],kf:'pend',fk:'',incs:[],cfg:{razon:'GRUPO NUEVE ONCE, C.A.',rif:'',cc:'',firma:'Cuentas por pagar · Grupo Nueve Once'}};
 const P=id=>S.provs.find(p=>p.id===id);
 /* ---------- Conexión con Supabase ---------- */
-const TBL={provs:'proveedores',recs:'recaudos',rels:'relaciones',sols:'solicitudes',nds:'notas_debito',incs:'incidencias',cas:'casos',mins:'minutas'};
+const TBL={provs:'proveedores',recs:'recaudos',rels:'relaciones',sols:'solicitudes',nds:'notas_debito',incs:'incidencias',cas:'casos',mins:'minutas',pags:'pagos'};
 const idOf=(k,x)=>k==='recs'?x.uid:x.id,provOf=(k,x)=>k==='provs'?x.id:x.prov;
 let SB=null,ME=null,SESSION=null,synced={},catSynced='',syncing=false,pending=false,UP={},MP='';
 const authH=()=>({'Content-Type':'application/json',Authorization:'Bearer '+(SESSION&&SESSION.access_token)});
@@ -166,12 +166,12 @@ function close(){$('#ov').classList.remove('on');onSubmit=null;curExp=null}
 const foot=(ok,cls='pri')=>`<div class="foot"><button type="button" class="btn" data-act="close">Cancelar</button><button class="btn ${cls}" type="submit">${ok}</button></div>`;
 const fileOK=f=>f&&f.size>0;
 
-const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
- ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
- emp:[['res','Bandeja'],['prv','Proveedores'],['exp','Expedientes'],['rel','Relaciones'],['cas','Casos'],['min','Minutas'],['fac','Facturas y pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
+const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
+ ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
+ emp:[['res','Bandeja'],['prv','Proveedores'],['exp','Expedientes'],['rel','Relaciones'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
 const tabsNow=()=>S.role==='emp'?TABS.emp:(isRU(P(S.prov))?TABS.ru:TABS.prov);
-function counts(){if(S.role==='prov')return{cas:mine(S.cas).filter(c=>c.estado==='devuelto').length,min:mine(S.mins).filter(m=>!m.conforme).length,exp:expOf(S.prov).filter(r=>['rechazado','vencido','porvencer'].includes(dst(r))).length,rel:mine(S.rels).filter(r=>r.estado==='devuelta').length,fac:mine(S.sols).filter(s=>s.estado==='pendiente'||s.estado==='rechazada').length,nd:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,inc:mine(S.incs).filter(i=>i.estado==='esperando').length};
- return{cas:S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length,exp:S.recs.filter(r=>r.rev==='pendiente').length,rel:S.rels.filter(r=>r.estado==='revision'||r.estado==='recibida').length,fac:S.sols.filter(s=>s.estado==='enviada').length,nd:S.nds.filter(n=>n.estado==='enviada').length,inc:S.incs.filter(i=>i.estado==='abierta').length}}
+function counts(){if(S.role==='prov')return{pag:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,cas:mine(S.cas).filter(c=>c.estado==='devuelto').length,min:mine(S.mins).filter(m=>!m.conforme).length,exp:expOf(S.prov).filter(r=>['rechazado','vencido','porvencer'].includes(dst(r))).length,rel:mine(S.rels).filter(r=>r.estado==='devuelta').length,fac:mine(S.sols).filter(s=>s.estado==='pendiente'||s.estado==='rechazada').length,nd:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,inc:mine(S.incs).filter(i=>i.estado==='esperando').length};
+ return{pag:S.sols.filter(s=>s.estado==='validada').length,cas:S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length,exp:S.recs.filter(r=>r.rev==='pendiente').length,rel:S.rels.filter(r=>r.estado==='revision'||r.estado==='recibida').length,fac:S.sols.filter(s=>s.estado==='enviada').length,nd:S.nds.filter(n=>n.estado==='enviada').length,inc:S.incs.filter(i=>i.estado==='abierta').length}}
 
 function render(){if(!ME)return;
  $('#r-prov').setAttribute('aria-pressed',S.role==='prov');$('#r-emp').setAttribute('aria-pressed',S.role==='emp');
@@ -179,7 +179,7 @@ function render(){if(!ME)return;
  if(!tabsNow().some(t=>t[0]===S.tab))S.tab=tabsNow()[0][0];
  const c=counts();
  $('#tabs').innerHTML=tabsNow().map(([k,t])=>`<button class="tab" role="tab" id="t-${k}" aria-selected="${S.tab===k}" data-act="tab" data-v="${k}">${t}${c[k]?`<span class="cnt">${c[k]}</span>`:''}</button>`).join('');
- $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]):(EVRU[S.tab]||EV[S.tab]))();save();
+ $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
 }
 
 /* ---------- Red de urgencias: casos y minutas ---------- */
@@ -216,6 +216,18 @@ function mailBulk(lista){const ej=mailFor('minuta',lista[0]),sin=lista.filter(m=
  for(const m of lista){const p=P(m.prov);if(!firstEmail(p))continue;const c=mailFor('minuta',m);msg.innerHTML=`<div class="aibox">Enviando ${ok+err.length+1} de ${lista.length-sin.length}…</div>`;
   try{await fn('correo',{to:c.to,cc,subject:c.subject,body:c.body});ok++;(m.mails=m.mails||[]).push({fecha:today(),asunto:c.subject,via:'correo'})}catch(e){err.push(p.name+' ('+e.message+')')}}
  save();msg.innerHTML=`<div class="aibox ${err.length?'warn':'ok'}">Enviados: ${ok}.${err.length?' No se pudieron enviar: '+esc(err.join('; ')):''}</div>`;btn.textContent='Listo'})}
+/* ---------- Pagos ---------- */
+const pagSols=g=>(g.sols||[]).map(id=>S.sols.find(s=>s.id===id)).filter(Boolean);
+const ndDe=s=>s&&s.fac?S.nds.find(n=>n.prov===s.prov&&n.fac===s.fac.num):null;
+const teDe=s=>s.fac&&s.fac.tasa?r4(s.fac.tasa):(x=>x?r4(x.v):0)(rateOn(s.fac?s.fac.fecha:s.fecha));
+function pagoCard(g,emp){const l=pagSols(g),p=P(g.prov),nds=l.map(ndDe),porEmitir=nds.filter(n=>n&&['solicitada','rechazada'].includes(n.estado)).length;
+ return `<article class="card"><div><div class="mut small">${esc(g.id)}${emp?' · '+esc(p.name):''}${g.origen?' · '+esc(g.origen):''}</div><h3 style="margin:4px 0">Pago del ${fd(g.fecha)} · ${bs(g.bs)}</h3>
+ <div class="small">${money(g.usd)} a tasa BCV ${nf(g.tasa,4)}${g.banco?' · '+esc(g.banco):''}${g.ref?' · referencia '+esc(g.ref):''} · ${l.length} factura${l.length===1?'':'s'}</div></div>
+ <div class="acts">${porEmitir?pill(`${porEmitir} nota${porEmitir>1?'s':''} de débito por emitir`,'p-warn'):nds.some(Boolean)?pill('Notas de débito al día','p-ok'):pill('Sin diferencial','p-sl')}${g.arch?`<button class="btn" data-act="open" data-path="${esc(g.archPath||'')}">Comprobante</button>`:''}${emp?`<button class="btn" data-act="mailPago" data-id="${esc(g.id)}">Correo</button>${delBtn('pags',g.id)}`:''}</div>
+ ${g.nota?`<div class="info">${esc(g.nota)}</div>`:''}
+ <div class="full scroll"><table class="stack"><thead><tr><th>Factura</th><th class="num">USD</th><th class="num">Tasa emisión</th><th class="num">Bs. pagados</th><th class="num">Diferencial</th><th>Nota de débito</th></tr></thead><tbody>${l.map(s=>{const n=ndDe(s),te=teDe(s);
+  return `<tr><td>${esc(s.fac?s.fac.num:s.id)}<div class="mut small">${isG(s)?esc(gTxt(s)):s.rel?'Rel. '+esc(s.rel):s.caso?'Caso':esc(s.id)}${s.fac?' · emitida '+fd(s.fac.fecha):''}</div></td><td class="num">${money(s.monto)}</td><td class="num">${te?nf(te,4):'—'}</td><td class="num">${bs(Math.round(s.monto*g.tasa*100)/100)}</td><td class="num">${n?bs(n.bs):'—'}</td>
+  <td>${n?`${pill(...NST[n.estado])}${n.num?`<div class="mut small">N.º ${esc(n.num)}</div>`:''}${!emp&&['solicitada','rechazada'].includes(n.estado)?`<div style="margin-top:6px"><button class="btn pri" data-act="upNd" data-id="${esc(n.id)}">Cargar nota de débito</button></div>`:''}${n.estado==='rechazada'&&n.motivo?`<div class="small p-bad">${esc(n.motivo)}</div>`:''}`:'<span class="mut small">No aplica</span>'}</td></tr>`}).join('')}</tbody></table></div></article>`}
 const PVRU={
 inicio(){const p=P(S.prov),ms=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompare(a.fecha)),m=ms[0],ex=expOf(S.prov),ok=ex.filter(r=>['vigente','recibido','porvencer'].includes(dst(r))).length,pct=Math.round(ok/ex.length*100),
   acu=ms.flatMap(x=>(x.acuerdos||[]).filter(a=>a.estado!=='cumplido'&&/prov/i.test(a.resp)).map(a=>({...a,min:x}))),
@@ -233,6 +245,13 @@ min(){const l=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompare(a.fecha));
  return `<div class="head"><div><h2>Minutas</h2><p class="mut small" style="margin:6px 0 0">Acuerdos de las reuniones con Grupo Nueve Once. Confirma que leíste cada minuta y cumple los acuerdos a tu cargo.</p></div></div>
  ${l.length?`<div class="cards">${l.map(m=>minutaBox(m,false)).join('')}</div>`:'<div class="empty">Todavía no hay minutas.</div>'}`}
 };
+const EVPAG={pag(){const q=(S.pq||'').toLowerCase(),l=[...S.pags].filter(g=>!q||P(g.prov).name.toLowerCase().includes(q)||(g.ref||'').toLowerCase().includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha)||P(a.prov).name.localeCompare(P(b.prov).name)),porPagar=S.sols.filter(s=>s.estado==='validada');
+ const fechas=[...new Set(l.map(g=>g.fecha))];
+ return `<div class="head"><div><h2>Pagos</h2><p class="mut small" style="margin:6px 0 0">Registra cada pago con sus facturas, la tasa BCV del día y el comprobante. El proveedor lo ve en su pestaña Pagos y desde ahí carga la nota de débito si corresponde.</p></div><button class="btn pri" data-act="newPago">Registrar pago</button></div>
+ <div class="grid2"><div class="panel"><h3>Facturas listas por pagar</h3><p style="margin:10px 0 0"><b style="font-size:26px">${porPagar.length}</b> · ${money(porPagar.reduce((t,s)=>t+s.monto,0))}</p>${porPagar.length?`<p class="small">${[...new Set(porPagar.map(s=>P(s.prov).name))].slice(0,6).map(esc).join(' · ')}${new Set(porPagar.map(s=>s.prov)).size>6?' …':''}</p>`:''}</div>
+ <div class="panel"><h3>Notas de débito por emitir</h3><p style="margin:10px 0 0"><b style="font-size:26px">${S.nds.filter(n=>n.estado==='solicitada').length}</b> · ${bs(S.nds.filter(n=>n.estado==='solicitada').reduce((t,n)=>t+n.bs,0))}</p></div></div>
+ <div class="filters" style="margin-top:16px"><input data-in="pq" placeholder="Buscar proveedor o referencia" value="${esc(S.pq||'')}" aria-label="Buscar pagos"></div>
+ ${l.length?fechas.map(f=>{const del=l.filter(g=>g.fecha===f);return `<h3 style="margin:18px 0 8px">${fd(f)} · ${del.length} pago${del.length>1?'s':''} · ${bs(del.reduce((t,g)=>t+g.bs,0))}</h3><div class="cards">${del.map(g=>pagoCard(g,true)).join('')}</div>`}).join(''):'<div class="empty">No hay pagos registrados.</div>'}`}};
 const EVRU={
 cas(){const f=S.kf||'pend',l=S.cas.filter(c=>f==='todos'||(f==='pend'?['recibido','revision'].includes(c.estado):c.estado===f)).sort((a,b)=>(b.fcarga||'').localeCompare(a.fcarga||''));
  const F=[['pend','Por revisar'],['devuelto','Devueltos'],['aprobado','Aprobados'],['no_aprobado','No aprobados'],['todos','Todos']];
@@ -248,6 +267,11 @@ min(){const sueltas=S.mins.filter(m=>!m.grupo),grupos=Object.values(S.mins.filte
 /* ---------- Vista proveedor ---------- */
 const PV={
 min(){return PVRU.min()},
+pag(){const l=[...mine(S.pags)].sort((a,b)=>b.fecha.localeCompare(a.fecha)),tot=l.reduce((t,g)=>t+g.bs,0),pend=mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada');
+ return `<div class="head"><div><h2>Pagos</h2><p class="mut small" style="margin:6px 0 0">Cada pago que te hicimos, con su comprobante y las facturas que cubre. Si la tasa BCV subió entre la emisión de la factura y el pago, te corresponde una nota de débito por el diferencial: cárgala aquí mismo.</p></div></div>
+ <div class="grid2"><div class="panel"><h3>Recibido</h3><p style="margin:10px 0 0"><b style="font-size:26px">${bs(tot)}</b></p><p class="small mut">${l.length} pago${l.length===1?' registrado':'s registrados'}</p></div>
+ <div class="panel"><h3>Notas de débito por emitir</h3>${pend.length?`<p style="margin:10px 0 0"><b style="font-size:26px">${pend.length}</b> · ${bs(pend.reduce((t,n)=>t+n.bs,0))}</p><p class="small mut">Usa «Cargar nota de débito» en el pago correspondiente.</p>`:'<p class="mut">No tienes notas de débito pendientes.</p>'}</div></div>
+ ${l.length?`<div class="cards" style="margin-top:16px">${l.map(g=>pagoCard(g,false)).join('')}</div>`:'<div class="empty">Todavía no hay pagos registrados.</div>'}`},
 cob(){const p=P(S.prov),l=p.cob||[],{t,c}=cobTot(p),pct=t?Math.round(c/t*100):0,e=last(p),a=e&&e.areas.find(x=>x.a==='Zonas de cobertura');
  return `<div class="head"><div><h2>Zonas de cobertura</h2><p class="mut small" style="margin:6px 0 0">Las parroquias donde prestas servicio, según la hoja de cobertura que llenas por estado. Mantenerla completa cuenta en tu evaluación.</p><p class="mut small" style="margin:4px 0 0">${cobFecha()}</p></div></div>
  <div class="grid2"><div class="panel"><h3>Avance de tu hoja</h3>${l.length?`<p style="margin:10px 0 0"><b>${c} de ${t} parroquias llenadas</b> (${pct} %)</p><div class="prog"><i style="width:${pct}%"></i></div>`:'<p class="mut">Todavía no has llenado la hoja de zonas de cobertura.</p>'}</div>
@@ -442,6 +466,7 @@ function mailFor(kind,o){const p=o._p||P(o.prov),hi=`Buenos días, ${p.contacto|
   facLista:[`Factura ${o.fac&&o.fac.num} recibida conforme`,`${hi}Su factura ${o.fac&&o.fac.num} por ${money(o.monto)} fue validada y quedó programada para pago${o.venc?' a partir del '+fd(o.venc):''}.${bye}`],
   facPagada:[`Factura ${o.fac&&o.fac.num} pagada`,`${hi}Le informamos que su factura ${o.fac&&o.fac.num} por ${money(o.monto)} fue pagada el ${o.pago?fd(o.pago.fecha):''} a tasa BCV ${o.pago?nf(o.pago.tasa,4):''}: ${o.pago?bs(o.monto*o.pago.tasa):''}.${bye}`],
   facNoPagada:[`Factura ${o.fac&&o.fac.num}: estado de pago actualizado`,`${hi}Su factura ${o.fac&&o.fac.num} por ${money(o.monto)} quedó como no pagada.${o.pagoAnulado&&o.pagoAnulado.motivo?'\n\nMotivo: '+o.pagoAnulado.motivo:''}\n\nLe avisaremos cuando se registre el pago.${bye}`],
+  pago:[`Pago del ${fd(o.fecha)} · ${bs(o.bs)}`,`${hi}Le informamos que el ${fd(o.fecha)} realizamos un pago por ${bs(o.bs)} (${money(o.usd)} a tasa BCV ${nf(o.tasa,4)})${o.banco?' desde '+o.banco:''}${o.ref?', referencia '+o.ref:''}, correspondiente a:\n\n${pagSols(o).map(x=>{const n=ndDe(x);return `• Factura ${x.fac?x.fac.num:x.id}: ${money(x.monto)} → ${bs(Math.round(x.monto*o.tasa*100)/100)}${n&&n.estado==='solicitada'?` · nota de débito por emitir: ${bs(n.bs)}`:''}`}).join('\n')}${pagSols(o).some(x=>{const n=ndDe(x);return n&&n.estado==='solicitada'})?`\n\nPor el diferencial cambiario entre la fecha de emisión y la de pago, le solicitamos emitir las notas de débito indicadas a nombre de ${S.cfg.razon}${S.cfg.rif?' (RIF '+S.cfg.rif+')':''} y cargarlas en la pestaña Pagos del portal.`:''}${o.arch?'\n\nEl comprobante está disponible en la pestaña Pagos del portal.':''}${bye}`],
   ndSolicitud:[`Factura ${o.fac} pagada · solicitud de nota de débito`,`${hi}El ${fd(o.fpag)} pagamos su factura ${o.fac} (${money(o.usd)}) a tasa BCV ${nf(o.tp,4)}. Por el diferencial con la tasa de emisión (${nf(o.te,4)} del ${fd(o.femi)}), le solicitamos emitir una nota de débito por:\n\n• Monto: ${bs(o.bs)}\n• Factura afectada: ${o.fac}\n• Cliente: ${S.cfg.razon}${S.cfg.rif?' · RIF '+S.cfg.rif:''}${bye}`],
   relDevuelta:[`Relación ${o.sem} devuelta para corregir`,`${hi}Revisamos su relación de servicios de ${o.sem} y necesitamos que la corrija antes de continuar:\n\n${o.nota||''}\n\nPor favor cargue la nueva versión en el portal.${bye}`],
   relEstado:[`Relación ${o.sem}: ${(RST[o.estado]||[o.estado])[0]}`,`${hi}Su relación de servicios de ${o.sem} está en estado «${(RST[o.estado]||[o.estado])[0]}».${o.casos&&o.casos.some(c=>c.st)?(t=>`\n\n• Casos aprobados: ${t.aprobado.n} (${money(t.aprobado.m)})\n• Pendientes: ${t.pendiente.n}\n• No aprobados: ${t.no_aprobado.n}`)(relTot(o)):''}${(tr=>tr?`\n• Tasa BCV de referencia: ${nf(tr.v,4)} del ${fd(tr.d)}`:'')(o.casos?relRate(o):null)}${o.corregida?'\n• Relación corregida: '+o.corregida:''}${o.nota?'\n\n'+o.nota:''}${bye}`],
@@ -476,6 +501,31 @@ role(e){if(!ME||ME.rol!=='gno')return;S.role=e.dataset.v;S.tab=tabsNow()[0][0];r
 tab(e){S.tab=e.dataset.v;close();render();window.scrollTo({top:0})},
 close,
 kf(e){S.kf=e.dataset.v;render()},
+newPago(e){const pre=e&&e.dataset&&e.dataset.sol?S.sols.find(x=>x.id===e.dataset.sol):null,porPagar=S.sols.filter(x=>x.estado==='validada'),provs=[...new Set(porPagar.map(x=>x.prov))].map(P).sort((a,b)=>a.name.localeCompare(b.name)),lr=rateOn('9999');
+ if(!provs.length){toast('No hay facturas validadas por pagar');return}
+ const p0=pre?pre.prov:provs[0].id;
+ modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">Registrar pago</h2><p class="full small mut" style="margin:0 0 12px">Marca las facturas que cubre este pago. Por cada factura se calcula el diferencial con la tasa de emisión y, si es positivo, se le pide al proveedor la nota de débito.</p>
+ <label class="full">Proveedor<select name="prov">${provs.map(p=>`<option value="${esc(p.id)}" ${p.id===p0?'selected':''}>${esc(p.name)} (${porPagar.filter(x=>x.prov===p.id).length})</option>`).join('')}</select></label>
+ <div class="full" id="pfacs"></div>
+ <label>Fecha de pago<input type="date" name="fp" required value="${today()}"></label><label>Tasa BCV del pago (4 decimales)<input type="number" name="tp" step="0.0001" min="0" required value="${lr?r4(lr.v).toFixed(4):''}"></label>
+ <label>Banco<input name="banco" placeholder="Ej.: Banesco"></label><label>Referencia<input name="ref" placeholder="N.º de transferencia"></label>
+ <label class="full">Comprobante (PDF o imagen, opcional)<input type="file" name="arch" accept=".pdf,image/*"></label><label class="full">Nota para el proveedor (opcional)<input name="nota"></label>
+ <div class="full" id="ptot"></div><p class="full small mut">${lr?`Última tasa en la tabla: ${nf(lr.v,4)} del ${fd(lr.d)}. Confirma la tasa del día de pago.`:''}</p>
+ <label class="chk full"><input type="checkbox" name="mail" checked><span>Preparar el correo al proveedor con el pago y las notas de débito</span></label><div class="full">${foot('Registrar pago','ok')}</div></form>`,f=>{
+ const d=new FormData(f),prov=d.get('prov'),tp=r4(d.get('tp')),sel=[...f.querySelectorAll('[name=ps]:checked')].map(x=>S.sols.find(s=>s.id===x.value)).filter(Boolean);
+ if(!sel.length){toast('Marca al menos una factura');return}if(!(tp>0)){toast('Indica la tasa BCV del pago');return}
+ const fp=d.get('fp'),a=d.get('arch'),id=nextId('PG'),usd=Math.round(sel.reduce((t,x)=>t+x.monto,0)*100)/100;
+ const g={id,prov,fecha:fp,tasa:tp,banco:d.get('banco').trim(),ref:d.get('ref').trim(),nota:d.get('nota').trim(),sols:sel.map(x=>x.id),usd,bs:Math.round(sel.reduce((t,x)=>t+Math.round(x.monto*tp*100)/100,0)*100)/100,...(fileOK(a)?{arch:a.name,archPath:UP.arch||''}:{}),freg:today()};
+ let nnd=0;sel.forEach(s=>{const te=teDe(s),dif=Math.round(s.monto*(tp-te)*100)/100;s.estado='pagada';s.pago={fecha:fp,tasa:tp,id,ref:g.ref};
+  const prev=ndDe(s);if(prev&&!['solicitada','rechazada'].includes(prev.estado))return;
+  if(dif>0){const nd={id:prev?prev.id:'ND-'+s.fac.num,prov:s.prov,fac:s.fac.num,usd:s.monto,femi:s.fac.fecha,te,fpag:fp,tp,bs:dif,estado:'solicitada',num:'',ctrl:'',frec:'',pago:id};if(prev)Object.assign(prev,nd);else S.nds.push(nd);nnd++}else if(prev&&prev.estado==='solicitada')S.nds.splice(S.nds.indexOf(prev),1)});
+ S.pags.push(g);render();if(d.get('mail'))mailModal('pago',g);else{close();toast(`Pago registrado: ${bs(g.bs)}${nnd?` · ${nnd} nota${nnd>1?'s':''} de débito solicitada${nnd>1?'s':''}`:''}`)}},true);
+ const f=$('#modal form'),q=n=>f.querySelector(`[name=${n}]`);
+ const lista=()=>{const pr=q('prov').value;f.dataset.prov=pr;const l=porPagar.filter(x=>x.prov===pr);$('#pfacs').innerHTML=`<p class="small" style="margin:0 0 6px"><b>Facturas validadas por pagar</b></p>${l.map(x=>`<label class="chk"><input type="checkbox" name="ps" value="${esc(x.id)}" ${!pre||x.id===pre.id?'checked':''}><span>Factura ${esc(x.fac?x.fac.num:x.id)} · ${money(x.monto)} · emitida ${x.fac?fd(x.fac.fecha):''} a ${nf(teDe(x),4)}${isG(x)?' · '+esc(gTxt(x)):x.rel?' · Rel. '+esc(x.rel):''}</span></label>`).join('')}`;tot()};
+ const tot=()=>{const tp=r4(q('tp').value),sel=[...f.querySelectorAll('[name=ps]:checked')].map(x=>S.sols.find(s=>s.id===x.value));const usd=sel.reduce((t,x)=>t+x.monto,0),b=sel.reduce((t,x)=>t+Math.round(x.monto*tp*100)/100,0),dif=sel.reduce((t,x)=>{const v=Math.round(x.monto*(tp-teDe(x))*100)/100;return t+(v>0?v:0)},0);
+  $('#ptot').innerHTML=sel.length?`<div class="aibox ok"><b>Total a pagar: ${bs(b)}</b> · ${money(usd)} × ${nf(tp,4)}${dif>0?`<br>Notas de débito a solicitar: ${bs(dif)}`:'<br>Sin diferencial cambiario'}</div>`:''};
+ q('prov').addEventListener('change',lista);f.addEventListener('input',tot);f.addEventListener('change',e=>{if(e.target.name==='ps')tot()});lista()},
+mailPago(e){mailModal('pago',S.pags.find(g=>g.id===e.dataset.id))},
 borrar(e){if(S.role!=='emp')return;const k=e.dataset.k,g=e.dataset.g,lista=g?S[k].filter(x=>x.grupo===g):S[k].filter(x=>x.id===e.dataset.id);if(!lista.length)return;const o=lista[0];
  let que='',aviso='',bloqueo='';
  if(k==='sols'){que=`la solicitud ${o.id} de ${P(o.prov).name} (${isG(o)?gTxt(o):o.caso?'caso':o.rel?'relación '+o.rel:'factura'} · ${money(o.monto)})`;
@@ -484,11 +534,12 @@ borrar(e){if(S.role!=='emp')return;const k=e.dataset.k,g=e.dataset.g,lista=g?S[k
   if(o.fac)aviso='Se eliminará también la factura que el proveedor cargó para esta solicitud.';
   if(o.rel)aviso+=(aviso?' ':'')+'La relación no se borra: podrás crear la solicitud de nuevo desde ella.'}
  else if(k==='mins'){que=g?`la minuta «${o.titulo}» para los ${lista.length} proveedores (${o.alcance||'varios'})`:`la minuta «${o.titulo}» de ${P(o.prov).name}`;const c=lista.filter(x=>x.conforme).length;if(c)aviso=`${c} proveedor${c>1?'es ya la confirmaron':' ya la confirmó'}; su confirmación también se borrará.`}
+ else if(k==='pags'){const l=pagSols(o),nds=l.map(ndDe).filter(Boolean);que=`el pago ${o.id} del ${fd(o.fecha)} a ${P(o.prov).name} (${bs(o.bs)})`;if(nds.some(n=>!['solicitada','rechazada'].includes(n.estado)))bloqueo='El proveedor ya emitió una nota de débito por este pago.';else aviso=`Las ${l.length} factura${l.length>1?'s':''} vuelven a «lista por pagar»${nds.length?' y se anulan las notas de débito solicitadas':''}.`}
  else if(k==='rels'){que=`la relación ${o.sem||o.id} de ${P(o.prov).name}`;const sol=S.sols.find(x=>x.rel===o.id);if(sol)bloqueo=`Ya tiene la solicitud de factura ${sol.id}: elimina primero la solicitud en Facturas y pagos${sol.estado==='pagada'?' (está pagada: márcala antes como no pagada)':''}.`;else aviso='Se eliminará con sus casos, la relación corregida y su historial.'}
  else if(k==='cas'){que=`el caso ${o.caso} de ${P(o.prov).name}`;if(S.sols.some(x=>x.caso===o.id))bloqueo='Ya tiene solicitud de factura: elimina primero la solicitud.'}
  modal(`<form><h2 style="margin-bottom:8px">Eliminar</h2><p>¿Seguro que quieres eliminar ${esc(que)}?</p>${bloqueo?`<div class="why"><b>No se puede eliminar:</b> ${esc(bloqueo)}</div>`:''}${aviso&&!bloqueo?`<div class="aibox warn">${esc(aviso)}</div>`:''}
  <p class="small mut">${bloqueo?'':'Esta acción no se puede deshacer.'}</p><div class="foot"><button type="button" class="btn" data-act="close">${bloqueo?'Cerrar':'Cancelar'}</button>${bloqueo?'':'<button class="btn bad" type="submit">Eliminar</button>'}</div></form>`,()=>{
-  if(bloqueo)return;if(k==='sols')lista.forEach(x=>{S.nds=S.nds.filter(n=>!(x.fac&&n.prov===x.prov&&n.fac===x.fac.num&&n.estado==='solicitada'))});
+  if(bloqueo)return;if(k==='pags')lista.forEach(g=>pagSols(g).forEach(x=>{const n=ndDe(x);if(n&&['solicitada','rechazada'].includes(n.estado))S.nds.splice(S.nds.indexOf(n),1);x.estado='validada';delete x.pago}));if(k==='sols')lista.forEach(x=>{S.nds=S.nds.filter(n=>!(x.fac&&n.prov===x.prov&&n.fac===x.fac.num&&n.estado==='solicitada'))});
   const ids=new Set(lista.map(x=>x.id));S[k]=S[k].filter(x=>!ids.has(x.id));close();render();toast(g?`Minuta eliminada para ${lista.length} proveedores`:'Eliminado')})},
 ffil(e){S.ff=e.dataset.v;render()},
 verCob(e){const p=P(e.dataset.id),l=p.cob||[];
@@ -709,8 +760,8 @@ unpay(e){const s=S.sols.find(x=>x.id===e.dataset.id),nd=S.nds.find(n=>n.prov===s
  modal(`<form><h2 style="margin-bottom:6px">Marcar como no pagada</h2><p>${esc(P(s.prov).name)} · factura ${esc(s.fac.num)} · ${money(s.monto)}, registrada como pagada el ${fd(s.pago.fecha)}.</p>
  ${nd?`<div class="aibox warn">También se anulará la solicitud de nota de débito por ${bs(nd.bs)}, que el proveedor aún no ha emitido.</div>`:S.nds.some(n=>n.prov===s.prov&&n.fac===s.fac.num)?'<div class="aibox warn">Esta factura ya tiene una nota de débito enviada o recibida; revísala aparte.</div>':''}
  <label>Motivo<textarea name="m" rows="2" required placeholder="Ej.: el pago fue reversado"></textarea></label><label class="chk"><input type="checkbox" name="mail" checked><span>Preparar el correo al proveedor</span></label>${foot('Marcar no pagada','bad')}</form>`,f=>{
- const d=new FormData(f);s.estado='validada';s.pagoAnulado={...s.pago,motivo:d.get('m').trim(),fecha:today()};delete s.pago;if(nd)S.nds.splice(S.nds.indexOf(nd),1);render();if(d.get('mail'))mailModal('facNoPagada',s);else{close();toast('Factura marcada como no pagada')}})},
-pay(e){const s=S.sols.find(x=>x.id===e.dataset.id),te=s.fac.tasa?{v:s.fac.tasa,d:s.fac.fecha}:rateOn(s.fac.fecha),lr=rateOn('9999');
+ const d=new FormData(f);const gid=s.pago&&s.pago.id;s.estado='validada';s.pagoAnulado={...s.pago,motivo:d.get('m').trim(),fecha:today()};delete s.pago;const g=gid&&S.pags.find(x=>x.id===gid);if(g){g.sols=g.sols.filter(i=>i!==s.id);if(!g.sols.length)S.pags.splice(S.pags.indexOf(g),1);else{const l=pagSols(g);g.usd=Math.round(l.reduce((t,x)=>t+x.monto,0)*100)/100;g.bs=Math.round(l.reduce((t,x)=>t+Math.round(x.monto*g.tasa*100)/100,0)*100)/100}}if(nd)S.nds.splice(S.nds.indexOf(nd),1);render();if(d.get('mail'))mailModal('facNoPagada',s);else{close();toast('Factura marcada como no pagada')}})},
+pay(e){if(e.dataset.id&&!e.dataset.viejo){A.newPago({dataset:{sol:e.dataset.id}});return}const s=S.sols.find(x=>x.id===e.dataset.id),te=s.fac.tasa?{v:s.fac.tasa,d:s.fac.fecha}:rateOn(s.fac.fecha),lr=rateOn('9999');
  modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">Marcar factura como pagada</h2><p class="full small mut" style="margin:0 0 14px">${esc(P(s.prov).name)} · factura ${esc(s.fac.num)} del ${fd(s.fac.fecha)} · ${money(s.monto)}</p>
  <label>Fecha de pago<input type="date" name="fp" required value="${today()}"></label><label>Tasa BCV del pago (4 decimales)<input type="number" name="tp" step="0.0001" min="0" required value="${r4(lr.v).toFixed(4)}"></label>
  <label>Tasa BCV de emisión (de la factura)<input type="number" name="te" step="0.0001" min="0" required value="${te?r4(te.v).toFixed(4):''}"></label><div id="calc" class="full"></div>
@@ -822,7 +873,7 @@ document.addEventListener('submit',async ev=>{ev.preventDefault();if(!onSubmit)r
  const btn=f.querySelector('button[type=submit]');UP={};if([...f.querySelectorAll('input[type=file]')].some(i=>fileOK(i.files[0]))){if(btn){btn.disabled=true;btn.dataset.t=btn.textContent;btn.textContent='Subiendo archivo…'}try{UP=await uploadFiles(f)}catch(e){toast('No se pudo subir el archivo: '+(e.message||e));if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}return}if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}}
  cb(f)});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape')close()});
-document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;const b=$('#provBody');if(b)b.innerHTML=provRows();if($('#accBody'))renderUsers()});
+document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;if(k==='pq'){const pos=ev.target.selectionStart;render();const i=document.querySelector('[data-in=pq]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}return}const b=$('#provBody');if(b)b.innerHTML=provRows();if($('#accBody'))renderUsers()});
 $('#provSel').addEventListener('change',e=>{S.prov=e.target.value;render()});
 $('#loginForm').addEventListener('submit',async ev=>{ev.preventDefault();const d=new FormData(ev.target),m=$('#loginMsg'),b=ev.target.querySelector('button[type=submit]');b.disabled=true;m.textContent='Entrando…';m.className='small mut';
  const {data,error}=await SB.auth.signInWithPassword({email:d.get('email').trim(),password:d.get('password')});b.disabled=false;
