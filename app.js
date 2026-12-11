@@ -287,6 +287,7 @@ function valTabla(titulo,nota,cols,rows,hoja,archivo){const iP=cols.indexOf('Pro
   m.querySelector('[data-vtb]').innerHTML=vis.slice(0,500).map(r=>`<tr>${r.map(v=>`<td style="white-space:nowrap">${esc(v==null?'':String(v))}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length}" class="mut">No hay casos con ese filtro.</td></tr>`};
  q.addEventListener('input',pinta);sp.addEventListener('change',pinta);pinta();
  m.querySelector('[data-vtx]').addEventListener('click',async()=>{try{await loadXLSX();const ws=XLSX.utils.aoa_to_sheet([cols,...vis]);ws['!cols']=cols.map(c=>({wch:/Nombre|Detalle|SOLICITUD|ESTATUS|Archivo|Proveedor/.test(c)?32:15}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,hoja);XLSX.writeFile(wb,`${archivo}_${today()}.xlsx`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}})}
+async function valCuentaAp(){try{const {count,error}=await SB.from('casos_aprobados').select('id',{count:'exact',head:true});if(!error&&count!=null){S.valHistN=count;const h=$('#valhist');if(h)h.textContent=count}}catch(e){}}
 async function valVerAprobados(){try{toast('Cargando casos aprobados…');const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('casos_aprobados').select('data').order('creado',{ascending:false}).range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}
   S.valHistN=l.length;const h=$('#valhist');if(h)h.textContent=l.length;
   const keep=VAL_HDR.map((c,i)=>i).filter(i=>VAL_HDR[i]!=='Clave (no editar)');
@@ -324,16 +325,21 @@ async function valHist(tool,inp,win){const T=()=>SB.from('casos_aprobados');
  throw{code:'tool_error',message:'operación no disponible en el portal: '+tool}}
 /* Relaciones que los proveedores subieron al portal, para pasarlas al validador sin descargarlas. */
 const relsConArchivo=()=>S.rels.filter(r=>r.archPath).sort((a,b)=>(b.desde||b.fecha||'').localeCompare(a.desde||a.fecha||'')||P(a.prov).name.localeCompare(P(b.prov).name));
+function valCasosHTML(){return `<h3 style="margin:0 0 10px">Casos guardados</h3>
+ <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px">
+ <div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px"><div style="font-size:1.6rem;font-weight:700;color:var(--pri,#0d3b78)" id="valhist">${S.valHistN==null?'…':S.valHistN}</div><b>Casos aprobados</b>
+  <div class="small mut" style="margin:4px 0 10px">Se guardan al generar cada relación corregida. El validador los usa para avisar si un caso ya se aprobó (facturó) en otra relación.</div>
+  <button class="btn pri" data-act="valVerAp">Ver casos aprobados</button></div>
+ <div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px"><div style="font-size:1.6rem;font-weight:700;color:var(--acc,#e8650e)" id="valpendn">…</div><b>Casos pendientes por auditar</b>
+  <div class="small mut" style="margin:4px 0 10px">Casos en Pendiente o No aprobado. Si luego se aprueban, quedan como resueltos.</div>
+  <div class="btns" style="flex-wrap:wrap"><select data-vpsem aria-label="Semana de relación"><option value="">Todas las semanas</option></select><label class="chk" style="margin:0"><input type="checkbox" data-vpres><span>Incluir resueltos</span></label></div>
+  <div class="btns" style="margin-top:8px"><button class="btn" data-act="valVerPend">Ver casos</button><button class="btn pri" data-act="valPendXls">Descargar Excel</button></div></div></div>`}
 function valRelsHTML(){const l=relsConArchivo();if(!l.length)return '<h3>Relaciones recibidas en el portal</h3><p class="mut small">Todavía no hay relaciones cargadas por los proveedores.</p>';
  const sems=[...new Set(l.map(r=>r.sem))],sem=S.vsem&&sems.includes(S.vsem)?S.vsem:sems[0],del=l.filter(r=>r.sem===sem);
  return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><h3 style="margin:0">Relaciones recibidas en el portal</h3>
  <div class="btns"><select data-vsem aria-label="Semana">${sems.map(x=>`<option ${x===sem?'selected':''}>${esc(x)}</option>`).join('')}</select><button class="btn" data-act="valTodas">Marcar todas</button><button class="btn pri" data-act="valPasar">Pasar al validador</button></div></div>
  <p class="small mut" style="margin:6px 0 8px">Marca las relaciones de la semana y pulsa «Pasar al validador»: se agregan como si las hubieras subido en el paso 2. Carga antes el maestro del mes en el paso 1.</p>
  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:4px 16px">${del.map(r=>`<label class="chk"><input type="checkbox" data-vrel value="${esc(r.id)}" ${(S.valSel||[]).includes(r.id)?'checked':''}><span>${esc(P(r.prov).name)} <span class="mut small">· ${esc((RST[r.estado]||[r.estado])[0])}${r.corrPath?' · con corregida':''}</span></span></label>`).join('')}</div>
- <p class="small mut" style="margin:8px 0 0">Historial de casos aprobados en el portal: <b id="valhist">${S.valHistN==null?'…':S.valHistN}</b> <button class="btn" style="margin-left:6px" data-act="valVerAp">Ver casos aprobados</button> La herramienta lo usa para marcar los casos que ya se aprobaron (facturados) en otra relación, y le agrega los aprobados cada vez que generas una relación corregida.</p>
- <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between">
-  <div><b>Casos pendientes por auditar: <span id="valpendn">…</span></b><div class="small mut">Se guardan solos al generar cada relación corregida (casos en Pendiente o No aprobado). Si luego se aprueban, quedan como resueltos.</div></div>
-  <div class="btns"><select data-vpsem aria-label="Semana de relación"><option value="">Todas las semanas</option></select><label class="chk" style="margin:0"><input type="checkbox" data-vpres><span>Incluir resueltos</span></label><button class="btn" data-act="valVerPend">Ver casos</button><button class="btn pri" data-act="valPendXls">Descargar Excel</button></div></div>
  <div id="valmsg" aria-live="polite"></div>`}
 async function pasarAlValidador(ids){const fr=$('#valframe'),msg=$('#valmsg');
  if(!fr||!fr.contentDocument){toast('Primero carga la herramienta del validador');return}
@@ -361,16 +367,17 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111151';
+const VALV='202612111223';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
  try{const {data,error}=await SB.storage.from('documentos').download(m.path);if(error||!data)throw error||new Error('sin archivo');const dt=new DataTransfer();dt.items.add(new File([data],m.nombre,{type:data.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}))}
  catch(e){toast('No se pudo cargar el maestro en el validador: '+(e.message||e))}}
-const EVPAG={val(){setTimeout(cargarValidador,0);
+const EVPAG={val(){setTimeout(()=>{cargarValidador();valPendCont();valCuentaAp()},0);
  return `<div class="head"><div><h2>Validador de relaciones</h2><p class="mut small" style="margin:6px 0 0">Cruza las relaciones de servicio con el maestro del mes, el baremo de tarifas (vigente al ${fd('2026-09-15')}) y el despacho (Data SIGNO). Solo la ve el equipo interno.</p></div>
  <div class="btns"><button class="btn" data-act="valWin">Abrir en ventana aparte</button></div></div>
  <div id="valmae" class="panel" style="margin-bottom:14px">${valMaeHTML()}</div>
+ <div id="valcasos" class="panel" style="margin-bottom:14px">${valCasosHTML()}</div>
  <div id="valrels" class="panel" style="margin-bottom:14px">${valRelsHTML()}</div>
  <div id="valbox"></div>`},
 pag(){const q=(S.pq||'').toLowerCase(),l=[...S.pags].filter(g=>!q||P(g.prov).name.toLowerCase().includes(q)||(g.ref||'').toLowerCase().includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha)||P(a.prov).name.localeCompare(P(b.prov).name)),porPagar=S.sols.filter(s=>s.estado==='validada');
