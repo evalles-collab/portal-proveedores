@@ -46,7 +46,7 @@ async function fetchAll(t){let out=[],from=0;for(;;){const {data,error}=await SB
 async function loadAll(){const res=await Promise.all(Object.entries(TBL).map(async([k,t])=>[k,await fetchAll(t)]));synced={};
  for(const [k,rows] of res){S[k]=rows.map(r=>{const d=r.data||{};if(k==='recs'&&!d.uid)d.uid=r.id;if(k==='provs'){d.evals=d.evals||[];d.sem=d.sem||[]}if(k==='rels')d.casos=d.casos||[];return d});synced[k]=Object.fromEntries(rows.map((r,i)=>[r.id,JSON.stringify(S[k][i])]))}
  const {data:cat,error}=await SB.from('catalogo').select('*');if(error)throw error;
- for(const c of cat||[]){if(c.id==='docs')DATA.docs=c.data;if(c.id==='tasas')DATA.rates=c.data;if(c.id==='cfg')S.cfg=c.data;if(c.id==='cobsync')DATA.cobsync=c.data;if(c.id==='expsync')DATA.expsync=c.data}
+ for(const c of cat||[]){if(c.id==='docs')DATA.docs=c.data;if(c.id==='tasas')DATA.rates=c.data;if(c.id==='cfg')S.cfg=c.data;if(c.id==='cobsync')DATA.cobsync=c.data;if(c.id==='expsync')DATA.expsync=c.data;if(c.id==='medsync')DATA.medsync=c.data}
  RK=Object.keys(DATA.rates).sort();catSynced=JSON.stringify({cfg:S.cfg,rates:DATA.rates})}
 function setSync(st,msg){const el=$('#sync');if(!el)return;el.dataset.st=st;el.textContent=st==='saving'?'Guardando…':st==='err'?'Error al guardar':'Guardado';el.title=msg||''}
 const save=()=>{if(!ME)return;pending=true;clearTimeout(save.t);save.t=setTimeout(flush,300)};
@@ -194,7 +194,9 @@ const fileOK=f=>f&&f.size>0;
 const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  emp:[['res','Bandeja'],['prv','Proveedores'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
-const tabsNow=()=>S.role==='emp'?TABS.emp:(isRU(P(S.prov))?TABS.ru:TABS.prov);
+const medAplica=id=>!!(DATA.medsync&&(DATA.medsync.provs||[]).includes(id));
+const conMed=(l,despues)=>{const i=l.findIndex(t=>t[0]===despues);return [...l.slice(0,i+1),['med',S.role==='emp'?'Medicamentos AMD':'Medicamentos'],...l.slice(i+1)]};
+const tabsNow=()=>S.role==='emp'?conMed(TABS.emp,'cas'):(isRU(P(S.prov))?TABS.ru:medAplica(S.prov)?conMed(TABS.prov,'cob'):TABS.prov);
 function counts(){if(S.role==='prov')return{pag:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,cas:mine(S.cas).filter(c=>c.estado==='devuelto').length,min:mine(S.mins).filter(m=>!m.conforme).length,exp:expOf(S.prov).filter(r=>['rechazado','vencido','porvencer'].includes(dst(r))).length,rel:mine(S.rels).filter(r=>r.estado==='devuelta').length,fac:mine(S.sols).filter(s=>s.estado==='pendiente'||s.estado==='rechazada').length,nd:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,inc:mine(S.incs).filter(i=>i.estado==='esperando').length};
  return{pag:S.sols.filter(s=>s.estado==='validada').length,cas:S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length,exp:S.recs.filter(r=>r.rev==='pendiente').length,rel:S.rels.filter(r=>r.estado==='revision'||r.estado==='recibida').length,fac:S.sols.filter(s=>s.estado==='enviada').length,nd:S.nds.filter(n=>n.estado==='enviada').length,inc:S.incs.filter(i=>i.estado==='abierta').length}}
 
@@ -209,6 +211,7 @@ function render(){if(!ME)return;
  if(S.role==='emp'&&S.tab==='val'&&$('#valframe')&&VALPATH){save();return}
  $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
  if(S.tab==='fac')setTimeout(histFac,0);
+ if(S.tab==='med')setTimeout(medView,0);
 }
 
 /* ---------- Red de urgencias: casos y minutas ---------- */
@@ -366,6 +369,50 @@ async function fhImportar(file){const say=h=>{const msg=$('#fhmsg');if(msg)msg.i
   const todas=[...out.values()];for(let i=0;i<todas.length;i+=400){say(`Guardando ${Math.min(i+400,todas.length)} de ${todas.length}…`);const {error}=await SB.from('facturas_hist').upsert(todas.slice(i,i+400),{onConflict:'id'});if(error)throw error}
   FH=null;await histFac();const np=todas.filter(x=>x.data.estado!=='pagada').length;say(`<b>Listo.</b> Documentos APH / Red de Urgencias desde el ${fd(FH_DESDE)}: ${todas.length} actualizados (${todas.length-np} pagados, ${np} no pagados).`)}
  catch(e){say('No se pudo importar: '+esc(e.message||String(e)))}}
+/* ---------- Entrega de medicamentos AMD (tabla medicamentos) ----------
+   Viene del formulario «Servicio de Entrega de Medicamento AMD» (hoja BBDD PROVEEDORES), sincronizado cada hora por el
+   Apps Script. Cada registro es una entrega a un paciente (tipo 'entrega') o una reposición del kit ('reposicion').
+   Aplica a los proveedores con kit (catalogo medsync.provs). Por mes: cuántas entregas cargó o si no cargó ninguna. */
+let MED=null;
+const MESN=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+const mesTxt=m=>{const [y,mm]=m.split('-');return MESN[+mm-1]+' '+y};
+const mesesDesde=(ini)=>{const out=[];let [y,m]=ini.split('-').map(Number);const fin=today().slice(0,7);while(true){const k=y+'-'+String(m).padStart(2,'0');out.push(k);if(k>=fin)break;m++;if(m>12){m=1;y++}}return out};
+function medHead(){const x=DATA.medsync||{},f=x.fecha?new Date(x.fecha).toLocaleString('es-VE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+ return `<div class="head"><div><h2>${S.role==='emp'?'Entrega de medicamentos AMD':'Entrega de medicamentos'}</h2><p class="mut small" style="margin:6px 0 0">${S.role==='emp'?'Proveedores con kit de medicamentos AMD: cuántas entregas cargaron en el formulario cada mes y cuáles no cargaron nada.':'Las entregas de medicamentos que cargaste en el formulario, mes a mes. Si un mes aparece en rojo, no registraste entregas ese mes.'}${f?` Actualizado desde la hoja de Google el ${f} (se actualiza solo cada hora).`:' Aún no se ha sincronizado con la hoja de Google.'}</p></div></div>`}
+async function medView(){const box=$('#medbox');if(!box)return;
+ if(!MED){try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('medicamentos').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}MED=l}catch(e){box.innerHTML='<p class="mut">No se pudieron leer las entregas ('+esc(e.message||e)+').</p>';return}}
+ if(S.role==='emp'&&!S.medP)medResumen();else medDetalle(S.role==='emp'?S.medP:S.prov)}
+const medKey=x=>x.prov_id||'X:'+x.data.nombre;
+const medNom=k=>k.startsWith('X:')?k.slice(2)+' (no está en el portal)':P(k).name;
+function medResumen(){const box=$('#medbox');if(!box)return;const by={};MED.forEach(x=>{(by[medKey(x)]=by[medKey(x)]||[]).push(x)});
+ (DATA.medsync&&DATA.medsync.provs||[]).forEach(k=>{by[k]=by[k]||[]});
+ const ini=MED.reduce((m,x)=>x.data.mes<m?x.data.mes:m,today().slice(0,7)),todos=mesesDesde(ini),n=Math.min(+(S.medN||6),todos.length),meses=todos.slice(-n);
+ const filas=Object.entries(by).map(([k,l])=>{const desde=l.length?l.reduce((m,x)=>x.data.mes<m?x.data.mes:m,'9999'):null;const c=m=>l.filter(x=>x.data.mes===m&&x.data.tipo==='entrega').length;return{k,l,desde,c}}).sort((a,b)=>medNom(a.k).localeCompare(medNom(b.k),'es'));
+ const mesAct=today().slice(0,7),sinMes=filas.filter(f=>f.desde&&f.desde<=mesAct&&!f.c(mesAct)).length;
+ box.innerHTML=`<div class="kpis k4" style="margin-bottom:16px"><div class="kpi" style="cursor:default"><b>${filas.length}</b>Proveedores con kit</div><div class="kpi" style="cursor:default"><b>${MED.filter(x=>x.data.tipo==='entrega'&&x.data.mes===mesAct).length}</b>Entregas en ${mesTxt(mesAct)}</div><div class="kpi" style="cursor:default"><b class="p-bad">${sinMes}</b>Sin cargas en ${mesTxt(mesAct)}</div><div class="kpi" style="cursor:default"><b>${MED.filter(x=>x.data.tipo==='entrega').length}</b>Entregas en total</div></div>
+ <div class="btns" style="margin-bottom:8px"><label class="small">Mostrar <select data-medn>${[3,6,12,24].filter(x=>x<=todos.length||x===3).map(x=>`<option value="${x}" ${x===n?'selected':''}>últimos ${x} meses</option>`).join('')}<option value="${todos.length}" ${n===todos.length?'selected':''}>todo (${todos.length} meses)</option></select></label><button class="btn" data-act="medXls">Descargar Excel</button></div>
+ <div class="scroll"><table><thead><tr><th>Proveedor</th>${meses.map(m=>`<th class="num">${mesTxt(m)}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
+ ${filas.map(f=>`<tr><td><button class="linkbtn" data-act="medVer" data-id="${esc(f.k)}">${esc(medNom(f.k))}</button>${f.desde?`<div class="mut small">Desde ${mesTxt(f.desde)}</div>`:'<div class="mut small">Sin registros</div>'}</td>${meses.map(m=>{const v=f.c(m);return `<td class="num">${!f.desde||m<f.desde?'<span class="mut">—</span>':v?`<b>${v}</b>`:'<span class="p-bad" title="No cargó entregas">0</span>'}</td>`}).join('')}<td class="num"><b>${f.l.filter(x=>x.data.tipo==='entrega').length}</b></td></tr>`).join('')}</tbody></table></div>
+ <p class="small mut">En rojo: meses en que el proveedor ya tenía kit y no cargó ninguna entrega. «—»: todavía no tenía registros. Pulsa un proveedor para ver el detalle.</p>`}
+function medDetalle(k){const box=$('#medbox');if(!box)return;const l=MED.filter(x=>medKey(x)===k).sort((a,b)=>b.data.fecha.localeCompare(a.data.fecha)),ent=l.filter(x=>x.data.tipo==='entrega');
+ const desde=l.length?l.reduce((m,x)=>x.data.mes<m?x.data.mes:m,'9999'):today().slice(0,7),meses=mesesDesde(desde).reverse(),sel=S.medM&&meses.includes(S.medM)?S.medM:meses[0];
+ const row=m=>{const e=ent.filter(x=>x.data.mes===m),rp=l.filter(x=>x.data.mes===m&&x.data.tipo==='reposicion');return{m,n:e.length,cajas:e.reduce((t,x)=>t+(+x.data.cajas||0),0),ver:e.filter(x=>x.data.verificado).length,obs:e.filter(x=>x.data.estado&&!/^CORRECTO$/i.test(x.data.estado)).length,rp:rp.length}};
+ const R=meses.map(row),list=l.filter(x=>x.data.mes===sel);
+ box.innerHTML=`${S.role==='emp'?`<p style="margin:0 0 10px"><button class="btn" data-act="medVolver">← Todos los proveedores</button> <b style="margin-left:8px">${esc(medNom(k))}</b></p>`:''}
+ <div class="kpis k4" style="margin-bottom:16px"><div class="kpi" style="cursor:default"><b>${ent.length}</b>Entregas cargadas</div><div class="kpi" style="cursor:default"><b>${R.filter(r=>!r.n).length}</b>Meses sin cargas</div><div class="kpi" style="cursor:default"><b>${ent.filter(x=>x.data.verificado).length}</b>Verificadas por GNO</div><div class="kpi" style="cursor:default"><b>${l.filter(x=>x.data.tipo==='reposicion').length}</b>Reposiciones del kit</div></div>
+ <div class="scroll"><table><thead><tr><th>Mes</th><th class="num">Entregas</th><th class="num">Cajas</th><th class="num">Verificadas</th><th class="num">Con observación</th><th class="num">Reposiciones</th></tr></thead><tbody>
+ ${R.map(r=>`<tr style="cursor:pointer" data-act="medMes" data-id="${r.m}"${r.m===sel?' class="sel"':''}><td><b>${mesTxt(r.m)}</b>${r.m===sel?' <span class="mut small">(viendo)</span>':''}</td><td class="num">${r.n?r.n:'<span class="pill p-bad">Sin cargas</span>'}</td><td class="num">${r.cajas||''}</td><td class="num">${r.n?r.ver:''}</td><td class="num">${r.obs?`<span class="p-warn">${r.obs}</span>`:''}</td><td class="num">${r.rp||''}</td></tr>`).join('')}</tbody></table></div>
+ <h3 style="margin:18px 0 8px">Registros de ${mesTxt(sel)} (${list.length})</h3>
+ ${list.length?`<div class="btns" style="margin-bottom:8px"><button class="btn" data-act="medXls" data-id="${esc(k)}">Descargar Excel</button></div><div class="scroll"><table class="stack"><thead><tr><th>Fecha</th><th>Tipo</th><th>N.º atención</th><th>Cédula</th><th>Seguro</th><th>Medicamentos (cajas)</th><th>Verificado</th><th>Estado</th><th></th></tr></thead><tbody>
+ ${list.map(x=>{const d=x.data;return `<tr><td>${fd(d.fecha)}</td><td>${d.tipo==='entrega'?'Entrega':'Reposición'}</td><td>${esc(d.atencion)}</td><td>${esc(d.cedula)}</td><td>${esc(d.seguro)}</td><td class="small">${Object.entries(d.items||{}).map(([m,q])=>`${esc(m)}: <b>${q}</b>`).join('<br>')||'—'}</td><td>${d.verificado?'<span class="p-ok">✔</span>':'<span class="mut">No</span>'}</td><td>${d.estado?esc(d.estado):''}${d.obs?`<div class="mut small">${esc(d.obs)}</div>`:''}</td><td>${d.foto?`<a href="${esc(d.foto.split(',')[0].trim())}" target="_blank" rel="noopener">Foto</a>`:''}</td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">No hay entregas cargadas en ${mesTxt(sel)}.</div>`}`}
+async function medExcel(k){try{await loadXLSX();const l=(k?MED.filter(x=>medKey(x)===k):MED).slice().sort((a,b)=>medNom(medKey(a)).localeCompare(medNom(medKey(b)),'es')||a.data.fecha.localeCompare(b.data.fecha));
+ const cols=['Proveedor','Nombre en la hoja','Fecha','Mes','Tipo','N.º atención','Cédula paciente','Seguro','Cajas','Medicamentos','Verificado','Estado','Observaciones','Foto'];
+ const rows=l.map(x=>{const d=x.data;return[medNom(medKey(x)),d.nombre,fd(d.fecha),mesTxt(d.mes),d.tipo==='entrega'?'Entrega':'Reposición',d.atencion,d.cedula,d.seguro,d.cajas,Object.entries(d.items||{}).map(([m,q])=>m+': '+q).join('; '),d.verificado?'Sí':'No',d.estado,d.obs,d.foto]});
+ const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:/Medicamentos|Proveedor|Observ/.test(c)?40:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Entregas');
+ if(!k){const by={};MED.forEach(x=>{const kk=medKey(x);by[kk]=by[kk]||{};if(x.data.tipo==='entrega')by[kk][x.data.mes]=(by[kk][x.data.mes]||0)+1});const ms=[...new Set(MED.map(x=>x.data.mes))].sort();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Proveedor',...ms.map(mesTxt)],...Object.entries(by).map(([kk,v])=>[medNom(kk),...ms.map(m=>v[m]||0)])]),'Resumen por mes')}
+ XLSX.writeFile(wb,`entregas_medicamentos_${today()}.xlsx`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}}
+document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-medn]')){S.medN=t.value;medResumen()}});
 function loadJSZip(){return window.JSZip?Promise.resolve():new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 /* Importa relaciones corregidas ya generadas (Excel sueltos o un .zip descargado de Drive) al historial de casos aprobados.
    Solo usa la hoja «Relación corregida» y los archivos cuyo nombre dice relacion_corregida. La lectura y la clave del caso
@@ -469,13 +516,14 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111523';
+const VALV='202612111536';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
  try{const {data,error}=await SB.storage.from('documentos').download(m.path);if(error||!data)throw error||new Error('sin archivo');const dt=new DataTransfer();dt.items.add(new File([data],m.nombre,{type:data.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}))}
  catch(e){toast('No se pudo cargar el maestro en el validador: '+(e.message||e))}}
-const EVPAG={val(){setTimeout(()=>{cargarValidador();valPendCont();valCuentaAp()},0);
+const EVPAG={med(){return medHead()+'<div id="medbox"><p class="mut">Cargando…</p></div>'},
+val(){setTimeout(()=>{cargarValidador();valPendCont();valCuentaAp()},0);
  return `<div class="head"><div><h2>Validador de relaciones</h2><p class="mut small" style="margin:6px 0 0">Cruza las relaciones de servicio con el maestro del mes, el baremo de tarifas (vigente al ${fd('2026-09-15')}) y el despacho (Data SIGNO). Solo la ve el equipo interno.</p></div>
  <div class="btns"><button class="btn pri" data-act="valFull">⛶ Pantalla completa</button><button class="btn" data-act="valWin">Abrir en ventana aparte</button></div></div>
  <div id="valmae" class="panel" style="margin-bottom:14px">${valMaeHTML()}</div>
@@ -503,6 +551,7 @@ min(){const sueltas=S.mins.filter(m=>!m.grupo),grupos=Object.values(S.mins.filte
 
 /* ---------- Vista proveedor ---------- */
 const PV={
+med(){return medHead()+'<div id="medbox"><p class="mut">Cargando…</p></div>'},
 min(){return PVRU.min()},
 pag(){const l=[...mine(S.pags)].sort((a,b)=>b.fecha.localeCompare(a.fecha)),tot=l.reduce((t,g)=>t+g.bs,0),pend=mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada');
  return `<div class="head"><div><h2>Pagos</h2><p class="mut small" style="margin:6px 0 0">Cada pago que te hicimos, con su comprobante y las facturas que cubre. Si la tasa BCV subió entre la emisión de la factura y el pago, te corresponde una nota de débito por el diferencial: cárgala aquí mismo.</p></div></div>
@@ -1011,6 +1060,10 @@ async incXls(){try{await loadXLSX();const l=incList(S.role==='emp'?S.incs:mine(S
  const rows=l.map(i=>{const m=(i.msgs||[])[i.msgs?i.msgs.length-1:0]||{};return[i.id,P(i.prov).name,fd(i.fecha),i.asunto||'',i.cat||'',i.ref||'',i.prio||'',i.resp||'',(IST[i.estado]||[i.estado])[0],i.origen==='prov'?'Proveedor':'Equipo interno',dias(i),(i.msgs||[]).length,(m.de==='prov'?'Proveedor: ':m.de?'GNO: ':'')+(m.txt||''),m.fecha?fd(m.fecha):'']});
  const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:/Asunto|Último mensaje/.test(c)?45:/Proveedor/.test(c)?32:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Incidencias');
  XLSX.writeFile(wb,`incidencias_${t}.xlsx`);toast(`Excel descargado: ${rows.length} incidencia(s)`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}},
+medVer(e){S.medP=e.dataset.id;S.medM=null;medDetalle(S.medP)},
+medVolver(){S.medP=null;medResumen()},
+medMes(e){S.medM=e.dataset.id;medDetalle(S.role==='emp'?S.medP:S.prov)},
+medXls(e){medExcel(e.dataset.id||'')},
 unpay(e){const s=S.sols.find(x=>x.id===e.dataset.id),nd=S.nds.find(n=>n.prov===s.prov&&n.fac===s.fac.num&&n.estado==='solicitada');
  modal(`<form><h2 style="margin-bottom:6px">Marcar como no pagada</h2><p>${esc(P(s.prov).name)} · factura ${esc(s.fac.num)} · ${money(s.monto)}, registrada como pagada el ${fd(s.pago.fecha)}.</p>
  ${nd?`<div class="aibox warn">También se anulará la solicitud de nota de débito por ${bs(nd.bs)}, que el proveedor aún no ha emitido.</div>`:S.nds.some(n=>n.prov===s.prov&&n.fac===s.fac.num)?'<div class="aibox warn">Esta factura ya tiene una nota de débito enviada o recibida; revísala aparte.</div>':''}
