@@ -381,6 +381,7 @@ function medHead(){const x=DATA.medsync||{},f=x.fecha?new Date(x.fecha).toLocale
  return `<div class="head"><div><h2>${S.role==='emp'?'Entrega de medicamentos AMD':'Entrega de medicamentos'}</h2><p class="mut small" style="margin:6px 0 0">${S.role==='emp'?'Proveedores con kit de medicamentos AMD: cuántas entregas cargaron en el formulario cada mes y cuáles no cargaron nada.':'Las entregas de medicamentos que cargaste en el formulario, mes a mes. Si un mes aparece en rojo, no registraste entregas ese mes.'}${f?` Actualizado desde la hoja de Google el ${f} (se actualiza solo cada hora).`:' Aún no se ha sincronizado con la hoja de Google.'}</p></div></div>`}
 async function medView(){const box=$('#medbox');if(!box)return;
  if(!MED){try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('medicamentos').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}MED=l}catch(e){box.innerHTML='<p class="mut">No se pudieron leer las entregas ('+esc(e.message||e)+').</p>';return}}
+ if(!MED.length){box.innerHTML=`<div class="aibox warn"><b>Todavía no hay entregas cargadas en el portal.</b> ${S.role==='emp'?'Se cargan desde la hoja «Servicio de Entrega de Medicamento AMD» cuando se instala el script del portal (Apps Script de la hoja «Resumen por estado» › función «instalar»). Después se actualizan solas cada hora y aquí aparece el detalle mes a mes de cada proveedor.':'Pronto verás aquí tus entregas de medicamentos mes a mes.'}</div>`;return}
  if(S.role==='emp'&&!S.medP)medResumen();else medDetalle(S.role==='emp'?S.medP:S.prov)}
 const medKey=x=>x.prov_id||'X:'+x.data.nombre;
 const medNom=k=>k.startsWith('X:')?k.slice(2)+' (no está en el portal)':P(k).name;
@@ -516,7 +517,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111536';
+const VALV='202612111550';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
