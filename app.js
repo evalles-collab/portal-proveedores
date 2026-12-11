@@ -273,6 +273,27 @@ window.__valPend=async o=>{try{const relId=(S.valMap||{})[o.archivo]||null,r=rel
 async function valPendTodos(){const out=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('casos_pendientes').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;out.push(...data);if(data.length<1000)break}return out}
 async function valPendCont(){try{const l=await valPendTodos();S.valPend2=l;const n=l.filter(x=>!x.data.resuelto).length,h=$('#valpendn');if(h)h.textContent=n;const sel=$('[data-vpsem]');if(sel){const ms=[...new Set(l.map(x=>valMesSem(x)))].sort().reverse();const cur=sel.value;sel.innerHTML='<option value="">Todas las semanas</option>'+ms.map(m=>`<option ${m===cur?'selected':''}>${esc(m)}</option>`).join('')}}catch(e){const h=$('#valpendn');if(h)h.textContent='—'}}
 const valMesSem=x=>{const c=x.data.cols||[],v=x.data.vals||[];const g=k=>v[c.indexOf(k)]||'';return `${g('Mes')} · semana ${g('Semana de relacion')}`.trim()};
+/* Ver los casos guardados (aprobados o pendientes) en una tabla con búsqueda, filtro por proveedor y descarga. */
+function valTabla(titulo,nota,cols,rows,hoja,archivo){const iP=cols.indexOf('Proveedor'),provs=[...new Set(rows.map(r=>r[iP]).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),'es'));
+ modal(`<div><h2 style="margin-bottom:4px">${esc(titulo)}</h2><p class="small mut" style="margin:0 0 10px">${nota}</p>
+ <div class="btns" style="margin-bottom:10px;flex-wrap:wrap"><input type="search" data-vtq placeholder="Buscar paciente, cédula, N° de caso…" style="flex:1;min-width:220px">
+ <select data-vtp><option value="">Todos los proveedores (${provs.length})</option>${provs.map(p=>`<option>${esc(p)}</option>`).join('')}</select>
+ <button type="button" class="btn pri" data-vtx>Descargar Excel</button></div>
+ <div class="small mut" data-vtn></div><div style="overflow:auto;max-height:60vh;border:1px solid var(--line);border-radius:8px"><table style="font-size:12.5px"><thead><tr>${cols.map(c=>`<th style="white-space:nowrap">${esc(c)}</th>`).join('')}</tr></thead><tbody data-vtb></tbody></table></div>
+ <div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div></div>`,null,true);
+ const m=$('#modal'),q=m.querySelector('[data-vtq]'),sp=m.querySelector('[data-vtp]');let vis=rows;
+ const pinta=()=>{const t=valN(q.value),pv=sp.value;vis=rows.filter(r=>(!pv||r[iP]===pv)&&(!t||valN(r.join(' ')).includes(t)));
+  m.querySelector('[data-vtn]').textContent=`${vis.length} de ${rows.length} caso(s)`+(vis.length>500?' · se muestran los primeros 500 (el Excel trae todos)':'');
+  m.querySelector('[data-vtb]').innerHTML=vis.slice(0,500).map(r=>`<tr>${r.map(v=>`<td style="white-space:nowrap">${esc(v==null?'':String(v))}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length}" class="mut">No hay casos con ese filtro.</td></tr>`};
+ q.addEventListener('input',pinta);sp.addEventListener('change',pinta);pinta();
+ m.querySelector('[data-vtx]').addEventListener('click',async()=>{try{await loadXLSX();const ws=XLSX.utils.aoa_to_sheet([cols,...vis]);ws['!cols']=cols.map(c=>({wch:/Nombre|Detalle|SOLICITUD|ESTATUS|Archivo|Proveedor/.test(c)?32:15}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,hoja);XLSX.writeFile(wb,`${archivo}_${today()}.xlsx`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}})}
+async function valVerAprobados(){try{toast('Cargando casos aprobados…');const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('casos_aprobados').select('data').order('creado',{ascending:false}).range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}
+  S.valHistN=l.length;const h=$('#valhist');if(h)h.textContent=l.length;
+  const keep=VAL_HDR.map((c,i)=>i).filter(i=>VAL_HDR[i]!=='Clave (no editar)');
+  valTabla('Casos aprobados','Se guardan solos cada vez que generas una relación corregida en el validador. Sirven para detectar si un caso ya se aprobó (facturó) en otra relación.',keep.map(i=>VAL_HDR[i]),l.map(x=>keep.map(i=>(x.data.vals||[])[i])),'Aprobados','casos_aprobados')}catch(e){toast('No se pudieron leer los casos aprobados: '+(e.message||e))}}
+async function valVerPendientes(){try{const l=await valPendTodos();S.valPend2=l;const res=($('[data-vpres]')||{}).checked,f=l.filter(x=>res||!x.data.resuelto);
+  const C=f.reduce((m,x)=>(x.data.cols||[]).length>m.length?x.data.cols:m,[]);if(!C.length){toast('No hay casos pendientes guardados todavía');return}
+  const cols=C.concat(res?['Resuelto']:[]);valTabla('Casos pendientes por auditar','Casos en Pendiente o No aprobado de las relaciones corregidas que has generado.'+(res?' Incluye los ya resueltos.':''),cols,f.map(x=>{const o={};(x.data.cols||[]).forEach((c,i)=>o[c]=x.data.vals[i]);if(res)o['Resuelto']=x.data.resuelto?fd(x.data.resuelto.slice(0,10)):'';return cols.map(c=>o[c]??'')}),'PENDIENTES POR AUDITAR','pendientes_por_auditar')}catch(e){toast('No se pudieron leer los pendientes: '+(e.message||e))}}
 async function valPendExcel(){const btn=$('[data-act=valPendXls]');try{if(btn)btn.disabled=true;await loadXLSX();const l=S.valPend2||await valPendTodos(),sem=($('[data-vpsem]')||{}).value||'',res=($('[data-vpres]')||{}).checked;
  const f=l.filter(x=>(res||!x.data.resuelto)&&(!sem||valMesSem(x)===sem));if(!f.length){toast('No hay casos pendientes con ese filtro');return}
  const C=f.reduce((m,x)=>(x.data.cols||[]).length>m.length?x.data.cols:m,[]),cols=C.concat(res?['Resuelto']:[]);f.sort((a,b)=>{const ia=C.indexOf('Proveedor'),ib=C.indexOf('Fecha');return String(a.data.vals[ia]).localeCompare(String(b.data.vals[ia]),'es')||String(a.data.vals[ib]).split('/').reverse().join('').localeCompare(String(b.data.vals[ib]).split('/').reverse().join(''))});
@@ -309,10 +330,10 @@ function valRelsHTML(){const l=relsConArchivo();if(!l.length)return '<h3>Relacio
  <div class="btns"><select data-vsem aria-label="Semana">${sems.map(x=>`<option ${x===sem?'selected':''}>${esc(x)}</option>`).join('')}</select><button class="btn" data-act="valTodas">Marcar todas</button><button class="btn pri" data-act="valPasar">Pasar al validador</button></div></div>
  <p class="small mut" style="margin:6px 0 8px">Marca las relaciones de la semana y pulsa «Pasar al validador»: se agregan como si las hubieras subido en el paso 2. Carga antes el maestro del mes en el paso 1.</p>
  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:4px 16px">${del.map(r=>`<label class="chk"><input type="checkbox" data-vrel value="${esc(r.id)}" ${(S.valSel||[]).includes(r.id)?'checked':''}><span>${esc(P(r.prov).name)} <span class="mut small">· ${esc((RST[r.estado]||[r.estado])[0])}${r.corrPath?' · con corregida':''}</span></span></label>`).join('')}</div>
- <p class="small mut" style="margin:8px 0 0">Historial de casos aprobados en el portal: <b id="valhist">${S.valHistN==null?'…':S.valHistN}</b>. La herramienta lo usa para marcar los casos que ya se aprobaron (facturados) en otra relación, y le agrega los aprobados cada vez que generas una relación corregida.</p>
+ <p class="small mut" style="margin:8px 0 0">Historial de casos aprobados en el portal: <b id="valhist">${S.valHistN==null?'…':S.valHistN}</b> <button class="btn" style="margin-left:6px" data-act="valVerAp">Ver casos aprobados</button> La herramienta lo usa para marcar los casos que ya se aprobaron (facturados) en otra relación, y le agrega los aprobados cada vez que generas una relación corregida.</p>
  <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between">
   <div><b>Casos pendientes por auditar: <span id="valpendn">…</span></b><div class="small mut">Se guardan solos al generar cada relación corregida (casos en Pendiente o No aprobado). Si luego se aprueban, quedan como resueltos.</div></div>
-  <div class="btns"><select data-vpsem aria-label="Semana de relación"><option value="">Todas las semanas</option></select><label class="chk" style="margin:0"><input type="checkbox" data-vpres><span>Incluir resueltos</span></label><button class="btn pri" data-act="valPendXls">Descargar Excel</button></div></div>
+  <div class="btns"><select data-vpsem aria-label="Semana de relación"><option value="">Todas las semanas</option></select><label class="chk" style="margin:0"><input type="checkbox" data-vpres><span>Incluir resueltos</span></label><button class="btn" data-act="valVerPend">Ver casos</button><button class="btn pri" data-act="valPendXls">Descargar Excel</button></div></div>
  <div id="valmsg" aria-live="polite"></div>`}
 async function pasarAlValidador(ids){const fr=$('#valframe'),msg=$('#valmsg');
  if(!fr||!fr.contentDocument){toast('Primero carga la herramienta del validador');return}
@@ -340,7 +361,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111031';
+const VALV='202612111151';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -633,6 +654,8 @@ newPago(e){const pre=e&&e.dataset&&e.dataset.sol?S.sols.find(x=>x.id===e.dataset
   $('#ptot').innerHTML=sel.length?`<div class="aibox ok"><b>Total a pagar: ${bs(b)}</b> · ${money(usd)} × ${nf(tp,4)}${dif>0?`<br>Notas de débito a solicitar: ${bs(dif)}`:'<br>Sin diferencial cambiario'}</div>`:''};
  q('prov').addEventListener('change',lista);f.addEventListener('input',tot);f.addEventListener('change',e=>{if(e.target.name==='ps')tot()});lista()},
 valPendXls(){valPendExcel()},
+valVerAp(){valVerAprobados()},
+valVerPend(){valVerPendientes()},
 valTodas(){const cb=[...document.querySelectorAll('[data-vrel]')],all=cb.every(c=>c.checked);cb.forEach(c=>c.checked=!all);S.valSel=cb.filter(c=>c.checked).map(c=>c.value)},
 valPasar(){pasarAlValidador([...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value))},
 valRel(e){S.valPend=[e.dataset.id];S.tab='val';const fr=$('#valframe');if(fr&&VALPATH){pasarAlValidador(S.valPend);S.valPend=null;return}render()},
