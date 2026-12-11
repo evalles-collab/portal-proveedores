@@ -183,6 +183,7 @@ function render(){if(!ME)return;
  $('#view').classList.toggle('vwide',S.role==='emp'&&S.tab==='val');
  if(S.role==='emp'&&S.tab==='val'&&$('#valframe')&&VALPATH){save();return}
  $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
+ if(S.tab==='fac')setTimeout(histFac,0);
 }
 
 /* ---------- Red de urgencias: casos y minutas ---------- */
@@ -288,6 +289,53 @@ function valTabla(titulo,nota,cols,rows,hoja,archivo){const iP=cols.indexOf('Pro
   m.querySelector('[data-vtb]').innerHTML=vis.slice(0,500).map(r=>`<tr>${r.map(v=>`<td style="white-space:nowrap">${esc(v==null?'':String(v))}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length}" class="mut">No hay casos con ese filtro.</td></tr>`};
  q.addEventListener('input',pinta);sp.addEventListener('change',pinta);pinta();
  m.querySelector('[data-vtx]').addEventListener('click',async()=>{try{await loadXLSX();const ws=XLSX.utils.aoa_to_sheet([cols,...vis]);ws['!cols']=cols.map(c=>({wch:/Nombre|Detalle|SOLICITUD|ESTATUS|Archivo|Proveedor/.test(c)?32:15}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,hoja);XLSX.writeFile(wb,`${archivo}_${today()}.xlsx`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}})}
+/* ---------- Historial contable de facturas (tabla facturas_hist) ----------
+   Facturas y notas de débito de proveedores APH / Red de Urgencias tomadas del asiento contable (Odoo, hoja Sheet1,
+   columna «Estado del pago»): Pagado → pagada; Pagado parcialmente / Sin pagar → no pagada. Desde 01/09/2026.
+   Cada proveedor ve solo las suyas (RLS). Las facturas que ya están en el portal (solicitudes) no se repiten.
+   id = (prov_id o 'X:'+nombre contable)|F o N|número|fecha|monto. */
+const FH_DESDE='2026-09-01',FH_ALIAS={'AMBULANCIAS Y ATENCION MEDICA A.A.M. C.A.':'PROV-022','OLBERTH DAVID BARAZARTE GONZALEZ':'PROV-050'};
+let FH=null;
+async function histFac(){const v=$('#view');if(!v||S.tab!=='fac')return;let box=$('#fhist');if(!box){box=document.createElement('div');box.id='fhist';box.className='panel';box.style.marginTop='18px';v.appendChild(box)}
+ if(!FH){box.innerHTML='<p class="mut small">Cargando historial de facturas…</p>';try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('facturas_hist').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}FH=l}catch(e){box.innerHTML='<p class="mut small">No se pudo leer el historial de facturas ('+esc(e.message||e)+').</p>';return}}
+ pintaHist()}
+function fhProv(x){return x.prov_id?P(x.prov_id).name:x.data.nombre}
+function pintaHist(){const box=$('#fhist');if(!box)return;const emp=S.role==='emp',f=S.fhf||{};
+ const base=emp?FH:FH.filter(x=>x.prov_id===S.prov);
+ const l=base.filter(x=>(!f.e||x.data.estado===f.e)&&(!f.t||x.data.tipo===f.t)&&(!f.p||(x.prov_id||'X:'+x.data.nombre)===f.p)&&(!f.q||valN(x.data.num+' '+fhProv(x)).includes(valN(f.q)))).sort((a,b)=>String(b.data.fecha).localeCompare(String(a.data.fecha)));
+ const tot=(arr,e)=>arr.filter(x=>x.data.estado===e),np=tot(base,'no pagada'),pg=tot(base,'pagada');
+ const provs=emp?[...new Map(FH.map(x=>[x.prov_id||'X:'+x.data.nombre,fhProv(x)])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'es')):[];
+ box.innerHTML=`<div class="head" style="margin-bottom:8px"><div><h3 style="margin:0">Historial de facturas (contabilidad)</h3><p class="mut small" style="margin:4px 0 0">Facturas y notas de débito registradas en contabilidad desde el ${fd(FH_DESDE)}. Pagadas: <b>${pg.length}</b> (${money(pg.reduce((t,x)=>t+(+x.data.monto||0),0))}) · No pagadas: <b style="color:var(--bad,#b42318)">${np.length}</b> (${money(np.reduce((t,x)=>t+(+x.data.monto||0),0))}).${emp?' «No pagada» incluye las pagadas parcialmente.':''}</p></div>
+ ${emp?'<div class="btns"><label class="btn">Actualizar desde Excel contable<input type="file" accept=".xlsx" data-fhimp hidden></label></div>':''}</div>
+ <div class="btns" style="flex-wrap:wrap;margin-bottom:8px"><input type="search" data-fh="q" value="${esc(f.q||'')}" placeholder="Buscar N° de factura${emp?' o proveedor':''}…" style="min-width:200px">
+ <select data-fh="e"><option value="">Todas</option><option value="pagada" ${f.e==='pagada'?'selected':''}>Pagadas</option><option value="no pagada" ${f.e==='no pagada'?'selected':''}>No pagadas</option></select>
+ <select data-fh="t"><option value="">Facturas y notas de débito</option><option ${f.t==='Factura'?'selected':''}>Factura</option><option ${f.t==='Nota de débito'?'selected':''}>Nota de débito</option></select>
+ ${emp?`<select data-fh="p"><option value="">Todos los proveedores (${provs.length})</option>${provs.map(([k,n])=>`<option value="${esc(k)}" ${f.p===k?'selected':''}>${esc(n)}${k.startsWith('X:')?' (no está en el portal)':''}</option>`).join('')}</select>`:''}</div>
+ <div id="fhmsg"></div><div class="small mut" style="margin-bottom:4px">${l.length} documento(s)${l.length>300?' · se muestran los primeros 300':''}</div>
+ <div style="overflow:auto;max-height:520px"><table><thead><tr>${emp?'<th>Proveedor</th>':''}<th>Tipo</th><th>N°</th><th>Fecha</th><th>Vence</th><th class="num">Monto USD</th><th>Estado</th></tr></thead><tbody>
+ ${l.slice(0,300).map(x=>`<tr>${emp?`<td>${esc(fhProv(x))}</td>`:''}<td>${esc(x.data.tipo)}</td><td>${esc(x.data.num)}</td><td>${fd(x.data.fecha)}</td><td>${fd(x.data.venc)}</td><td class="num">${money(+x.data.monto||0)}</td><td><span class="pill ${x.data.estado==='pagada'?'p-ok':'p-bad'}">${x.data.estado==='pagada'?'Pagada':'No pagada'}</span>${x.data.estado_contable==='Pagado parcialmente'?' <span class="small mut">(parcial)</span>':''}</td></tr>`).join('')||`<tr><td colspan="7" class="mut">No hay documentos con ese filtro.</td></tr>`}</tbody></table></div>`}
+document.addEventListener('input',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-fh="q"]')){S.fhf={...(S.fhf||{}),q:t.value};const pos=t.selectionStart;pintaHist();const n=$('[data-fh="q"]');if(n){n.focus();n.setSelectionRange(pos,pos)}}});
+document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('select[data-fh]')){S.fhf={...(S.fhf||{}),[t.dataset.fh]:t.value};pintaHist()}
+ else if(t.matches&&t.matches('[data-fhimp]')&&t.files&&t.files[0]){const f=t.files[0];t.value='';fhImportar(f)}});
+async function fhImportar(file){const say=h=>{const msg=$('#fhmsg');if(msg)msg.innerHTML=`<div class="aibox" style="margin:6px 0">${h}</div>`};
+ try{say('Leyendo '+esc(file.name)+'… (puede tardar un poco)');await loadXLSX();const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  const ws=wb.Sheets['Sheet1']||wb.Sheets[wb.SheetNames[0]];const rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null});
+  const h=(rows[0]||[]).map(x=>valN(x)),ix=n=>h.indexOf(valN(n));const c={num:ix('Número'),nom:ix('Nombre del contacto a mostrar en la factura'),f:ix('Fecha de la factura'),v:ix('Fecha de vencimiento'),ref:ix('Referencia'),tot:ix('Total firmado'),tag:ix('Etiquetas De Contacto'),ep:ix('Estado del pago')};
+  if(c.num<0||c.nom<0||c.ep<0||c.f<0)throw new Error('no encontré las columnas Número, Nombre del contacto, Fecha de la factura y Estado del pago');
+  const iso=d=>{if(d instanceof Date){const t=new Date(d.getTime()+6e4);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')}if(typeof d==='number')return new Date(Math.round(Math.floor(d+1/1440)-25569)*864e5).toISOString().slice(0,10);const m=String(d||'').match(/(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:''};
+  const W=t=>new Set(valN(t).split(' ').filter(w=>w.length>1&&!['DE','LA','EL','Y','LOS','LAS','DEL','CIA','SC','FP','SA','COMPANIA','ANONIMA'].includes(w)));
+  const pidDe=n=>{if(FH_ALIAS[n])return FH_ALIAS[n];const a=W(n);let best=null,bj=0;for(const p of S.provs){const b=W(p.name);const i=[...a].filter(x=>b.has(x)).length,u=new Set([...a,...b]).size;const j=u?i/u:0;if(j>bj){bj=j;best=p.id}}return bj>=0.6?best:null};
+  const dig=t=>String(t||'').replace(/\D/g,'').replace(/^0+/,'');const enPortal=new Set(S.sols.filter(x=>x.fac&&x.fac.num).map(x=>x.prov+'|'+dig(x.fac.num)));
+  const cache={},out=new Map();let leidos=0;
+  for(const r of rows.slice(1)){const tag=String(r[c.tag]||'').toUpperCase();if(tag!=='APH'&&tag!=='RED URGENCIAS')continue;const f=iso(r[c.f]);if(!f||f<FH_DESDE)continue;leidos++;
+   const nom=String(r[c.nom]||'').trim(),num=String(r[c.num]||'').trim();if(!nom||!num)continue;const pid=nom in cache?cache[nom]:(cache[nom]=pidDe(nom));
+   const tipo=/NOTA DE DEB/i.test(String(r[c.ref]||''))?'N':'F';if(tipo==='F'&&pid&&enPortal.has(pid+'|'+dig(num)))continue;
+   const m=Math.round(Math.abs(+r[c.tot]||0)*100)/100,ep=String(r[c.ep]||'');const id=`${pid||'X:'+nom}|${tipo}|${num}|${f}|${m}`;
+   const d={num,nombre:nom,fecha:f,venc:iso(r[c.v])||f,monto:m,tipo:tipo==='N'?'Nota de débito':'Factura',estado:ep==='Pagado'?'pagada':'no pagada',estado_contable:ep,fuente:'Contabilidad ('+file.name+', '+fd(today())+')'};
+   const prev=out.get(id);if(prev&&prev.data.estado==='pagada')continue;out.set(id,{id,prov_id:pid,data:d})}
+  const todas=[...out.values()];for(let i=0;i<todas.length;i+=400){say(`Guardando ${Math.min(i+400,todas.length)} de ${todas.length}…`);const {error}=await SB.from('facturas_hist').upsert(todas.slice(i,i+400),{onConflict:'id'});if(error)throw error}
+  FH=null;await histFac();const np=todas.filter(x=>x.data.estado!=='pagada').length;say(`<b>Listo.</b> Documentos APH / Red de Urgencias desde el ${fd(FH_DESDE)}: ${todas.length} actualizados (${todas.length-np} pagados, ${np} no pagados).`)}
+ catch(e){say('No se pudo importar: '+esc(e.message||String(e)))}}
 function loadJSZip(){return window.JSZip?Promise.resolve():new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 /* Importa relaciones corregidas ya generadas (Excel sueltos o un .zip descargado de Drive) al historial de casos aprobados.
    Solo usa la hoja «Relación corregida» y los archivos cuyo nombre dice relacion_corregida. La lectura y la clave del caso
@@ -391,7 +439,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111234';
+const VALV='202612111250';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
