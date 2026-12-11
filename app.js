@@ -294,7 +294,7 @@ function valTabla(titulo,nota,cols,rows,hoja,archivo){const iP=cols.indexOf('Pro
    columna «Estado del pago»): Pagado → pagada; Pagado parcialmente / Sin pagar → no pagada. Desde 01/09/2026.
    Cada proveedor ve solo las suyas (RLS). Las facturas que ya están en el portal (solicitudes) no se repiten.
    id = (prov_id o 'X:'+nombre contable)|F o N|número|fecha|monto. */
-const FH_DESDE='2026-09-01',FH_ALIAS={'AMBULANCIAS Y ATENCION MEDICA A.A.M. C.A.':'PROV-022','OLBERTH DAVID BARAZARTE GONZALEZ':'PROV-050'};
+const FH_DESDE='2026-09-01',FH_ALIAS={'AMBULANCIAS Y ATENCION MEDICA A.A.M. C.A.':'PROV-022','OLBERTH DAVID BARAZARTE GONZALEZ':'PROV-050','CLINICA ALFA C.A.':'PROV-050','ATENCION MEDICA FAMILIAR, C.A.':'PROV-013','UBALDO RAMON SOSA PAREDES':'PROV-048'};
 let FH=null;
 async function histFac(){const v=$('#view');if(!v||S.tab!=='fac')return;let box=$('#fhist');if(!box){box=document.createElement('div');box.id='fhist';box.className='panel';box.style.marginTop='18px';v.appendChild(box)}
  if(!FH){box.innerHTML='<p class="mut small">Cargando historial de facturas…</p>';try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('facturas_hist').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}FH=l}catch(e){box.innerHTML='<p class="mut small">No se pudo leer el historial de facturas ('+esc(e.message||e)+').</p>';return}}
@@ -439,7 +439,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111250';
+const VALV='202612111253';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
