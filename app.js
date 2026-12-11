@@ -110,21 +110,24 @@ function evalDetail(p,e,emp){const r=rankOf(p),bono=e.areas.find(a=>/^Bono/.test
  ${emp&&e.drive?`<p class="small" style="margin-top:14px"><a href="https://drive.google.com/file/d/${encodeURIComponent(e.drive)}/view" target="_blank" rel="noopener">Abrir el documento de evaluación en Drive</a>${e.matriz?` · tipo según matriz de baremos (${esc(e.matriz)})`:''}</p>`:''}`}
 
 /* ---------- Expediente ---------- */
-const DST={rechazado:['Rechazado','p-bad'],vencido:['Vencido','p-bad'],faltante:['Faltante','p-bad'],porvencer:['Por vencer','p-warn'],revision:['En revisión','p-sl'],noaplica:['No aplica','p-sl'],vigente:['Vigente','p-ok'],recibido:['Recibido','p-ok']};
+const DST={rechazado:['Rechazado','p-bad'],vencido:['Vencido','p-bad'],faltante:['Faltante','p-bad'],porvencer:['Por vencer','p-warn'],revision:['En revisión','p-sl'],noaplica:['No aplica','p-sl'],opcional:['Opcional','p-sl'],vigente:['Vigente','p-ok'],recibido:['Recibido','p-ok']};
 const DORD=Object.keys(DST),ACCION=['rechazado','vencido','porvencer','faltante'],SECS=['Empresa','Salud','Flota'];
 /* Reglas del expediente (catalogo «docs»): vence=false → la fecha de vencimiento no cuenta; cond 'amb' / 'sede' → solo aplica
    si el proveedor tiene ambulancia/unidades o sede física (proveedores.data.amb / .sede; si no está marcado, se asume que sí). */
 const docDef=id=>DATA.docs.find(d=>d.id===id)||{};
 const provTiene=(id,c)=>{const p=S.provs.find(x=>x.id===id);return !p||(c==='amb'?p.amb!==false:c==='sede'?p.sede!==false:true)};
 const noAplica=r=>{const c=docDef(r.doc).cond;return !!c&&!provTiene(r.prov,c)};
-function dst(r){if(r.rev==='pendiente')return'revision';if(r.rev==='rechazado')return'rechazado';if(noAplica(r))return'noaplica';if(!r.rec)return'faltante';if(r.fven&&docDef(r.doc).vence!==false){const d=dleft(r.fven);return d<0?'vencido':d<=30?'porvencer':'vigente'}return'recibido'}
+function dst(r){if(r.rev==='pendiente')return'revision';if(r.rev==='rechazado')return'rechazado';if(noAplica(r))return'noaplica';if(!r.rec)return docDef(r.doc).opt?'opcional':'faltante';if(r.fven&&docDef(r.doc).vence!==false){const d=dleft(r.fven);return d<0?'vencido':d<=30?'porvencer':'vigente'}return'recibido'}
 const secOf=r=>(DATA.docs.find(d=>d.id===r.doc)||{}).sec||'Empresa';
 const recsOf=id=>S.recs.filter(r=>r.prov===id);
 /* Expediente marcado completo en Drive (semáforo verde) y sin detalle en el portal: todos los recaudos cuentan como recibidos */
 const drvOK=id=>{const p=S.provs.find(x=>x.id===id);return !!p&&semOf(p)==='verde'};
-const expOf=id=>{const l=recsOf(id);if(l.length)return l;const ok=drvOK(id);return DATA.docs.map(d=>({uid:'V',prov:id,doc:d.id,name:d.name,rec:ok,drive:ok,fdoc:'',fven:'',rev:''}))};
+/* Documentos del catálogo que el proveedor aún no tiene registrados se muestran como virtuales (p. ej. uno agregado después,
+   como el certificado de salud opcional). Con expediente completo en Drive, los obligatorios cuentan como recibidos. */
+const expOf=id=>{const l=recsOf(id),ok=!l.length&&drvOK(id),virt=d=>({uid:'V',prov:id,doc:d.id,name:d.name,rec:ok&&!d.opt,drive:ok&&!d.opt,fdoc:'',fven:'',rev:''});
+ if(!l.length)return DATA.docs.map(virt);const have=new Set(l.map(r=>r.doc));return l.concat(DATA.docs.filter(d=>!have.has(d.id)).map(virt))};
 const sortExp=l=>[...l].sort((a,b)=>SECS.indexOf(secOf(a))-SECS.indexOf(secOf(b))||DORD.indexOf(dst(a))-DORD.indexOf(dst(b)));
-function expStat(id){const l=recsOf(id).length?recsOf(id):drvOK(id)?expOf(id):[],c={};DORD.forEach(k=>c[k]=0);l.forEach(r=>c[dst(r)]++);c.total=l.length;c.ok=c.vigente+c.recibido+c.porvencer+c.noaplica;c.pct=l.length?Math.round(c.ok/l.length*100):0;c.has=l.length>0;return c}
+function expStat(id){const l=recsOf(id).length||drvOK(id)?expOf(id):[],c={};DORD.forEach(k=>c[k]=0);l.forEach(r=>c[dst(r)]++);c.total=l.length;c.ok=c.vigente+c.recibido+c.porvencer+c.noaplica+c.opcional;c.pct=l.length?Math.round(c.ok/l.length*100):0;c.has=l.length>0;return c}
 function materialize(id){if(!recsOf(id).length){const ok=drvOK(id);DATA.docs.forEach(d=>S.recs.push({uid:'N'+id+d.id,prov:id,doc:d.id,name:d.name,rec:ok,drive:ok,fdoc:'',fven:'',rev:''}))}}
 const venceTxt=r=>{if(noAplica(r))return '<span class="mut">No aplica</span>';if(docDef(r.doc).vence===false)return r.rec?'<span class="mut">No vence</span>':'—';if(!r.fven)return r.drive?'<span class="mut">Según carpeta en Drive</span>':r.rec?'<span class="mut">No aplica</span>':'—';const d=dleft(r.fven);return `${fd(r.fven)}<div class="small ${d<0?'p-bad':d<=30?'p-warn':'mut'}">${d<0?`venció hace ${-d} días`:d===0?'vence hoy':`en ${d} días`}</div>`};
 /* Ver el documento: el archivo cargado en el portal o, si el expediente está completo en Drive, la sección de su carpeta
@@ -242,7 +245,7 @@ function pagoCard(g,emp){const l=pagSols(g),p=P(g.prov),nds=l.map(ndDe),porEmiti
   return `<tr><td>${esc(s.fac?s.fac.num:s.id)}<div class="mut small">${isG(s)?esc(gTxt(s)):s.rel?'Rel. '+esc(s.rel):s.caso?'Caso':esc(s.id)}${s.fac?' · emitida '+fd(s.fac.fecha):''}</div></td><td class="num">${money(s.monto)}</td><td class="num">${te?nf(te,4):'—'}</td><td class="num">${bs(Math.round(s.monto*g.tasa*100)/100)}</td><td class="num">${n?bs(n.bs):'—'}</td>
   <td>${n?`${pill(...NST[n.estado])}${n.num?`<div class="mut small">N.º ${esc(n.num)}</div>`:''}${!emp&&['solicitada','rechazada'].includes(n.estado)?`<div style="margin-top:6px"><button class="btn pri" data-act="upNd" data-id="${esc(n.id)}">Cargar nota de débito</button></div>`:''}${n.estado==='rechazada'&&n.motivo?`<div class="small p-bad">${esc(n.motivo)}</div>`:''}`:'<span class="mut small">No aplica</span>'}</td></tr>`}).join('')}</tbody></table></div></article>`}
 const PVRU={
-inicio(){const p=P(S.prov),ms=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompare(a.fecha)),m=ms[0],ex=expOf(S.prov),ok=ex.filter(r=>['vigente','recibido','porvencer','noaplica'].includes(dst(r))).length,pct=Math.round(ok/ex.length*100),
+inicio(){const p=P(S.prov),ms=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompare(a.fecha)),m=ms[0],ex=expOf(S.prov),ok=ex.filter(r=>['vigente','recibido','porvencer','noaplica','opcional'].includes(dst(r))).length,pct=Math.round(ok/ex.length*100),
   acu=ms.flatMap(x=>(x.acuerdos||[]).filter(a=>a.estado!=='cumplido'&&/prov/i.test(a.resp)).map(a=>({...a,min:x}))),
   todo=[...ms.filter(x=>!x.conforme).map(x=>[`Confirmar la minuta del ${fd(x.fecha)}: ${x.titulo}`,'min']),...mine(S.cas).filter(c=>c.estado==='devuelto').map(c=>[`Corregir el caso ${c.caso}`,'cas']),...mine(S.sols).filter(x=>x.estado==='pendiente'||x.estado==='rechazada').map(x=>[`Cargar factura de ${x.id} (${money(x.monto)})`,'fac']),...mine(S.nds).filter(x=>x.estado==='solicitada'||x.estado==='rechazada').map(x=>[`Emitir nota de débito de la factura ${x.fac} (${bs(x.bs)})`,'nd']),...mine(S.incs).filter(x=>x.estado==='esperando').map(x=>[`Responder incidencia ${x.id}`,'inc'])];
  return `<section class="hero"><div><div class="grade"><div class="letter cB" aria-hidden="true">RU</div><div><div class="mut small">${esc(p.id)}${p.rif?' · RIF '+esc(p.rif):''}</div><h2 style="margin:6px 0 8px">${esc(p.name)}</h2>
@@ -453,7 +456,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111503';
+const VALV='202612111510';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -499,7 +502,7 @@ cob(){const p=P(S.prov),l=p.cob||[],{t,c}=cobTot(p),pct=t?Math.round(c/t*100):0,
  <div class="panel"><h3>Puntuación en tu evaluación</h3>${a?`<p style="margin:10px 0 0"><b style="font-size:28px">${esc(a.n)}</b> <span class="mut">/ 5</span></p><p class="small">${esc(a.lv)}</p>`:`<p class="mut">Se calcula en tu próxima evaluación: ${esc(cobTxt(p))}.</p>`}<p class="small mut">Hoja completa = 5; a medias, según el porcentaje llenado; sin llenar = 0.</p></div></div>
  ${l.length?`<div class="panel" style="margin-top:16px"><h3>Por estado</h3><ul class="list">${l.map(x=>`<li><span>${esc(x.estado)} · ${x.completadas} de ${x.parroquias} ${x.completadas<x.parroquias?pill('Incompleta','p-warn'):pill('Completa','p-ok')}</span>${x.hoja?`<a class="btn" href="${esc(x.hoja)}" target="_blank" rel="noopener">${x.completadas<x.parroquias?'Completar hoja':'Abrir hoja'}</a>`:''}</li>`).join('')}</ul></div>
  <div style="margin-top:16px">${cobDetail(p,true)}</div>`:''}`},
-inicio(){const p=P(S.prov),e=last(p),c=p.clase,ex=expOf(S.prov),nx=ex.filter(r=>ACCION.includes(dst(r))).length,ok=ex.filter(r=>['vigente','recibido','porvencer','noaplica'].includes(dst(r))).length,pct=Math.round(ok/ex.length*100),r=rankOf(p);
+inicio(){const p=P(S.prov),e=last(p),c=p.clase,ex=expOf(S.prov),nx=ex.filter(r=>ACCION.includes(dst(r))).length,ok=ex.filter(r=>['vigente','recibido','porvencer','noaplica','opcional'].includes(dst(r))).length,pct=Math.round(ok/ex.length*100),r=rankOf(p);
  const has=recsOf(S.prov).length,expTodo=has?(nx?`Actualizar ${nx} documento${nx>1?'s':''} de tu expediente`:''):(semOf(p)==='verde'?'':'Registrar tu expediente en el portal');
  const todo=[...(expTodo?[[expTodo,'exp']]:[]),...mine(S.sols).filter(x=>x.estado==='pendiente').map(x=>[`Cargar factura para ${x.id} (${money(x.monto)})`,'fac']),
   ...mine(S.sols).filter(x=>x.estado==='rechazada').map(x=>[`Corregir factura de ${x.id}: fue rechazada`,'fac']),
@@ -518,7 +521,7 @@ inicio(){const p=P(S.prov),e=last(p),c=p.clase,ex=expOf(S.prov),nx=ex.filter(r=>
  <div class="panel"><h3>Mi expediente</h3><div style="margin-top:10px">${semTag(p)||'<span class="mut small">Sin semáforo en Drive</span>'}</div><p style="margin:10px 0 0"><b>${ok} de ${ex.length} documentos al día</b> (${pct} %)${recsOf(S.prov).length?'':drvOK(S.prov)?' · <span class="mut">completo según la carpeta en Drive</span>':' · <span class="mut">expediente no registrado en el Excel</span>'}</p><div class="prog"><i style="width:${pct}%"></i></div>
  <button class="btn" data-act="tab" data-v="exp">Ver expediente</button></div></div>
  ${e?`<section class="panel" style="margin-top:32px"><h2 style="margin-bottom:14px">Detalle de tu evaluación</h2>${evalDetail(p,e,false)}</section>`:''}`},
-exp(){const l=sortExp(expOf(S.prov)),virt=!recsOf(S.prov).length,ok=l.filter(r=>['vigente','recibido','porvencer','noaplica'].includes(dst(r))).length,pct=Math.round(ok/l.length*100);
+exp(){const l=sortExp(expOf(S.prov)),virt=!recsOf(S.prov).length,ok=l.filter(r=>['vigente','recibido','porvencer','noaplica','opcional'].includes(dst(r))).length,pct=Math.round(ok/l.length*100);
  return `<div class="head"><div><h2>Mi expediente</h2><p class="mut small" style="margin:6px 0 0">Los recaudos que exige el contrato, ordenados como en tu carpeta: empresa, salud y flota. Cada documento que cargues pasa a revisión.</p></div>${semTag(P(S.prov))}</div>
  ${virt?(drvOK(S.prov)?`<div class="info" style="margin-bottom:16px">Tu expediente está completo según tu carpeta en Drive. Usa «Ver en Drive» en cada documento para abrir su carpeta. Cuando renueves un documento, cárgalo aquí para mantenerlo al día.</div>`:`<div class="info" style="margin-bottom:16px">Tu expediente aún no está registrado en el portal. Carga los ${l.length} documentos requeridos.</div>`):''}
  <p style="margin:0"><b>${ok} de ${l.length} documentos al día</b> (${pct} %)</p><div class="prog"><i style="width:${pct}%"></i></div>
@@ -1073,13 +1076,13 @@ upDoc(e){const{uid,prov,doc}=e.dataset,r0=S.recs.find(x=>x.uid===uid),cd=DATA.do
  <label>Fecha de emisión<input type="date" name="fdoc" required value="${today()}"></label>
  ${cd.vence===false?'<p class="small mut" style="align-self:end">Este documento no vence.</p>':`<label>Fecha de vencimiento<input type="date" name="fven" required value="${cd.dias?addDays(cd.dias):''}"></label>`}
  <label class="full">Archivo (PDF o imagen)<input type="file" name="arch" accept=".pdf,image/*" required></label><div class="full">${foot('Enviar a revisión')}</div></form>`,f=>{
- const d=new FormData(f);let r=r0;if(!r){materialize(prov);r=S.recs.find(x=>x.prov===prov&&x.doc===doc)}
+ const d=new FormData(f);let r=r0;if(!r){materialize(prov);r=S.recs.find(x=>x.prov===prov&&x.doc===doc)}if(!r){r={uid:'N'+prov+doc,prov,doc,name,rec:false,fdoc:'',fven:'',rev:''};S.recs.push(r)}
  r.nuevo={arch:d.get('arch').name,archPath:UP.arch||'',fdoc:d.get('fdoc'),fven:d.get('fven')||'',fecha:today()};r.rev='pendiente';r.motivo='';close();render();toast('Documento enviado a revisión')})},
 viewExp(e){const id=e.dataset.id,p=P(id),l=sortExp(expOf(id)),s=expStat(id);
  modal(`<div class="mut small">${esc(p.id)} · ${claseTag(p.clase)} ${statTag(p.status)}</div><h2 style="margin:6px 0 8px">${esc(p.name)}</h2>
  ${p.sem.length?`<div class="info" style="margin-bottom:12px">${semTag(p)} Carpetas en Drive: ${p.sem.map(f=>`<a href="https://drive.google.com/drive/folders/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.t)}</a>${f.d?` <span class="mut">(${esc(f.d)})</span>`:''}`).join(' · ')}</div>`:''}
  <div class="btns" style="margin:0 0 10px;flex-wrap:wrap"><label class="chk" style="margin:0"><input type="checkbox" data-provflag="amb" data-id="${esc(id)}" ${p.amb!==false?'checked':''}><span>Tiene ambulancia / unidades</span></label><label class="chk" style="margin:0"><input type="checkbox" data-provflag="sede" data-id="${esc(id)}" ${p.sede!==false?'checked':''}><span>Tiene sede física</span></label><span class="small mut">Si no tiene, los documentos de flota y desechos (o la reseña de sede) quedan «No aplica».</span></div>
- <p class="small" style="margin:0 0 12px">${s.has?`<b>${s.ok} de ${s.total} documentos al día</b> (${s.pct} %)`:'Sin expediente en el Excel de control: se muestran los 22 recaudos requeridos.'}${!recsOf(id).length&&drvOK(id)?' Completo según la carpeta en Drive.':''}</p>${expTable(l,true)}
+ <p class="small" style="margin:0 0 12px">${s.has?`<b>${s.ok} de ${s.total} documentos al día</b> (${s.pct} %)`:'Sin expediente en el Excel de control: se muestran los ${DATA.docs.length} recaudos del catálogo.'}${!recsOf(id).length&&drvOK(id)?' Completo según la carpeta en Drive.':''}</p>${expTable(l,true)}
  <div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div>`,null,true);curExp=id},
 docOk(e){const r=S.recs.find(x=>x.uid===e.dataset.uid);if(!r||!r.nuevo)return;Object.assign(r,{rec:true,fdoc:r.nuevo.fdoc,fven:r.nuevo.fven,arch:r.nuevo.arch,archPath:r.nuevo.archPath||'',rev:'aprobado',motivo:''});delete r.nuevo;
  const back=curExp;render();if(back&&$('#ov').classList.contains('on'))A.viewExp({dataset:{id:back}});toast('Documento aprobado')},
