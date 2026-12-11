@@ -517,7 +517,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111550';
+const VALV='202612111554';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -759,13 +759,21 @@ function mailFor(kind,o){const p=o._p||P(o.prov),hi=`Buenos días, ${p.contacto|
   relEstado:[`Relación ${o.sem}: ${(RST[o.estado]||[o.estado])[0]}`,`${hi}Su relación de servicios de ${o.sem} está en estado «${(RST[o.estado]||[o.estado])[0]}».${o.casos&&o.casos.some(c=>c.st)?(t=>`\n\n• Casos aprobados: ${t.aprobado.n} (${money(t.aprobado.m)})\n• Pendientes: ${t.pendiente.n}\n• No aprobados: ${t.no_aprobado.n}`)(relTot(o)):''}${(tr=>tr?`\n• Tasa BCV de referencia: ${nf(tr.v,4)} del ${fd(tr.d)}`:'')(o.casos?relRate(o):null)}${o.corregida?'\n• Relación corregida: '+o.corregida:''}${o.nota?'\n\n'+o.nota:''}${bye}`],
   ndRechazo:[`Nota de débito ${o.num} rechazada · factura ${o.fac}`,`${hi}La nota de débito ${o.num} de la factura ${o.fac} no pudo ser aceptada:\n\n${o.motivo}\n\nPor favor emita la nota corregida por ${bs(o.bs)}.${bye}`]};
  const [subject,body]=M[kind];return{to:o.email||firstEmail(p),subject,body}}
-function mailModal(kind,o){const m=mailFor(kind,o);m.cc=S.cfg.cc;
+/* Archivos que se adjuntan al correo (el servidor los toma del depósito privado): la relación corregida en la
+   solicitud de factura y en el estado de la relación; el comprobante en el aviso de pago. */
+function adjDe(kind,o){const l=[],add=(path,name)=>{if(path&&!l.some(x=>x.path===path))l.push({path,name:name||String(path).split('/').pop().replace(/^[a-z0-9]+-/,'')})};
+ if(kind==='solicitud'){add(o.docSolPath,o.docSol);const r=o.rel&&S.rels.find(x=>x.id===o.rel);if(r&&r.corrPath)add(r.corrPath,r.corregida)}
+ if(kind==='relEstado'||kind==='relDevuelta')add(o.corrPath,o.corregida);
+ if(kind==='pago')add(o.archPath,o.arch);
+ return l}
+function mailModal(kind,o){const m=mailFor(kind,o);m.cc=S.cfg.cc;const adj=adjDe(kind,o);
  modal(`<form><div class="mut small">Correo · ${esc((o._p||P(o.prov)||{}).name||o.email||'')}</div><h2 style="margin:4px 0 12px">Enviar por correo</h2>
  <label>Para<input name="to" type="email" required value="${esc(m.to)}"></label><label>Copia<input name="cc" value="${esc(m.cc)}"></label><label>Asunto<input name="subject" value="${esc(m.subject)}"></label><label>Mensaje<textarea name="body" rows="11">${esc(m.body)}</textarea></label>
+ ${adj.length?`<div><b class="small">Adjuntos</b>${adj.map((a,i)=>`<label class="chk" style="margin:4px 0"><input type="checkbox" name="adj${i}" checked><span>📎 ${fileLink(a.name,a.path)}</span></label>`).join('')}</div>`:''}
  <div id="mailmsg" aria-live="polite"></div>
  <div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button><button type="button" class="btn" id="mcopy">Copiar mensaje</button><button class="btn pri" type="submit" id="msend">Enviar correo</button></div></form>`,async f=>{
- const d=Object.fromEntries(new FormData(f)),msg=$('#mailmsg'),btn=$('#msend');btn.disabled=true;msg.innerHTML='<div class="aibox">Enviando…</div>';
- try{await fn('correo',d);if(!o._p){(o.mails=o.mails||[]).push({fecha:today(),asunto:d.subject,via:'correo'});save()}msg.innerHTML=`<div class="aibox ok">Correo enviado a ${esc(d.to)}.</div>`;btn.textContent='Enviado'}
+ const d=Object.fromEntries(new FormData(f)),msg=$('#mailmsg'),btn=$('#msend');d.adj=adj.filter((a,i)=>d['adj'+i]);adj.forEach((a,i)=>delete d['adj'+i]);btn.disabled=true;msg.innerHTML='<div class="aibox">Enviando…</div>';
+ try{await fn('correo',d);if(!o._p){(o.mails=o.mails||[]).push({fecha:today(),asunto:d.subject,via:'correo'});save()}msg.innerHTML=`<div class="aibox ok">Correo enviado a ${esc(d.to)}${d.adj.length?` con ${d.adj.length} adjunto(s)`:''}.</div>`;btn.textContent='Enviado'}
  catch(err){btn.disabled=false;msg.innerHTML=`<div class="aibox warn">No se pudo enviar (${esc(err.message)}). Copia el mensaje y envíalo a ${esc(d.to)}.</div>`}});
  $('#mcopy').addEventListener('click',async()=>{const f=$('#modal form'),d=new FormData(f);try{await navigator.clipboard.writeText(`Para: ${d.get('to')}\nAsunto: ${d.get('subject')}\n\n${d.get('body')}`);(o.mails=o.mails||[]).push({fecha:today(),asunto:d.get('subject'),via:'copiado'});save();toast('Mensaje copiado')}catch(e){toast('Selecciona el texto y cópialo a mano')}});
 }
