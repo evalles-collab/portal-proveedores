@@ -180,6 +180,7 @@ function render(){if(!ME)return;
  const c=counts();
  $('#tabs').innerHTML=tabsNow().map(([k,t])=>`<button class="tab" role="tab" id="t-${k}" aria-selected="${S.tab===k}" data-act="tab" data-v="${k}">${t}${c[k]?`<span class="cnt">${c[k]}</span>`:''}</button>`).join('');
  // En el validador no se vuelve a dibujar la vista: se perdería lo que el usuario tiene cargado en la herramienta.
+ $('#view').classList.toggle('vwide',S.role==='emp'&&S.tab==='val');
  if(S.role==='emp'&&S.tab==='val'&&$('#valframe')&&VALPATH){save();return}
  $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
 }
@@ -255,7 +256,7 @@ let VALHTML=null,VALPATH=null;
    - el historial de casos aprobados vive en la tabla casos_aprobados (reemplaza la hoja de Drive). */
 const VAL_HDR=['Proveedor','Archivo de relación','Fecha del Servicio','N° Caso','Cédula Paciente','Nombre Paciente','Tipo de Servicio','Turno','Clasificación según Distancia','Monto USD','Cédula Titular','Nombre Titular','Fecha de aprobación','Clave (no editar)'];
 const VAL_HIST_URL='https://docs.google.com/spreadsheets/d/portal-casos-aprobados-gno/edit';
-function valDoc(h){const b=`<script>window.claude={use:async function(n){var p=window.parent&&window.parent.__valBridge;return p?p(n,window):null}};try{localStorage.setItem('validador_drive_url_v1','${VAL_HIST_URL}')}catch(e){}<\/script><style>#drive-url-input,#drive-clear-btn,#rel-dz,.previas-panel{display:none!important}.rel-files:not(:has(.file-loaded))::before{content:"Aún no hay relaciones. Tráelas desde el portal con «Pasar al validador» (arriba) o con el botón «Validar» de la pestaña Relaciones.";display:block;padding:14px 16px;border:1px dashed #c8d0dc;border-radius:10px;color:#5b6575;font-size:13px}</style>`;
+function valDoc(h){const b=`<script>window.claude={use:async function(n){var p=window.parent&&window.parent.__valBridge;return p?p(n,window):null}};try{localStorage.setItem('validador_drive_url_v1','${VAL_HIST_URL}')}catch(e){}<\/script><style>.page{max-width:none!important}body{padding:14px 10px 40px!important}.table-wrap table{min-width:1080px!important}#drive-url-input,#drive-clear-btn,#rel-dz,.previas-panel{display:none!important}.rel-files:not(:has(.file-loaded))::before{content:"Aún no hay relaciones. Tráelas desde el portal con «Pasar al validador» (arriba) o con el botón «Validar» de la pestaña Relaciones.";display:block;padding:14px 16px;border:1px dashed #c8d0dc;border-radius:10px;color:#5b6575;font-size:13px}</style>`;
  h=h.replace('const filename = `relacion_corregida_','window.__valRf=rf.fileName;try{const _p=window.parent&&window.parent.__valPend,_l=rf.providerConfirmed||rf.providerRaw||rf.fileName,_s=semanaRelacionOf(rf),_r=(rf._results||[]);if(_p)_p({archivo:rf.fileName,filas:_r.filter(isUnresolved).map(x=>({key:driveKeyOfRow(x.row),vals:buildErrorRow(x,_l,_s)})),todas:_r.map(x=>driveKeyOfRow(x.row))})}catch(_e){console.error(_e)}const filename = `relacion_corregida_')
   .replace(/Drive conectado:/g,'Historial del portal conectado:').replace(/no se pudo guardar en Drive:/g,'no se pudo guardar en el historial del portal:').replace(/`Drive: \$\{dr\.added\}/g,'`Historial del portal: ${dr.added}').replace(/'Drive: esta relación/g,"'Historial: esta relación").replace('Historial de casos aprobados (Google Drive / archivo)','Historial de casos aprobados (portal)').replace('Pega el enlace de la <b>Hoja de cálculo de Google</b> donde se guardan los casos ya aprobados.','En el portal este historial se conecta solo: son los casos aprobados guardados en el portal.').replace(' y cada vez que generes una relación corregida se agregan ahí',' y cada vez que generes una relación corregida se agregan al portal');
  return /<head[^>]*>/i.test(h)?h.replace(/<head[^>]*>/i,m=>m+b):b+h}
@@ -367,7 +368,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612111223';
+const VALV='202612111226';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -375,7 +376,7 @@ async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||
  catch(e){toast('No se pudo cargar el maestro en el validador: '+(e.message||e))}}
 const EVPAG={val(){setTimeout(()=>{cargarValidador();valPendCont();valCuentaAp()},0);
  return `<div class="head"><div><h2>Validador de relaciones</h2><p class="mut small" style="margin:6px 0 0">Cruza las relaciones de servicio con el maestro del mes, el baremo de tarifas (vigente al ${fd('2026-09-15')}) y el despacho (Data SIGNO). Solo la ve el equipo interno.</p></div>
- <div class="btns"><button class="btn" data-act="valWin">Abrir en ventana aparte</button></div></div>
+ <div class="btns"><button class="btn pri" data-act="valFull">⛶ Pantalla completa</button><button class="btn" data-act="valWin">Abrir en ventana aparte</button></div></div>
  <div id="valmae" class="panel" style="margin-bottom:14px">${valMaeHTML()}</div>
  <div id="valcasos" class="panel" style="margin-bottom:14px">${valCasosHTML()}</div>
  <div id="valrels" class="panel" style="margin-bottom:14px">${valRelsHTML()}</div>
@@ -666,6 +667,8 @@ valVerPend(){valVerPendientes()},
 valTodas(){const cb=[...document.querySelectorAll('[data-vrel]')],all=cb.every(c=>c.checked);cb.forEach(c=>c.checked=!all);S.valSel=cb.filter(c=>c.checked).map(c=>c.value)},
 valPasar(){pasarAlValidador([...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value))},
 valRel(e){S.valPend=[e.dataset.id];S.tab='val';const fr=$('#valframe');if(fr&&VALPATH){pasarAlValidador(S.valPend);S.valPend=null;return}render()},
+valFull(){const b=$('#valbox');if(!b)return;const on=!b.classList.contains('vfull');b.classList.toggle('vfull',on);document.body.style.overflow=on?'hidden':'';
+ let x=$('#valfullx');if(on&&!x){x=document.createElement('button');x.id='valfullx';x.className='btn pri';x.textContent='✕ Salir de pantalla completa';x.dataset.act='valFull';b.prepend(x)}else if(!on&&x)x.remove()},
 valWin(){if(!VALHTML){toast('El validador aún no ha cargado');return}const u=URL.createObjectURL(new Blob([valDoc(VALHTML)],{type:'text/html'}));window.open(u,'_blank');setTimeout(()=>URL.revokeObjectURL(u),60000)},
 mailPago(e){mailModal('pago',S.pags.find(g=>g.id===e.dataset.id))},
 borrar(e){if(S.role!=='emp')return;const k=e.dataset.k,g=e.dataset.g,lista=g?S[k].filter(x=>x.grupo===g):S[k].filter(x=>x.id===e.dataset.id);if(!lista.length)return;const o=lista[0];
