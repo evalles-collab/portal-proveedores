@@ -219,15 +219,24 @@ function render(){if(!ME)return;
 
 /* ---------- Red de urgencias: casos y minutas ---------- */
 const isRU=p=>!!p&&/urgenc/i.test(p.cat||'');
-const KST={recibido:['Recibido','p-sl'],revision:['En revisión','p-warn'],devuelto:['Devuelto para corregir','p-bad'],aprobado:['Aprobado','p-ok'],no_aprobado:['No aprobado','p-bad']};
+const KST={abierto:['Por completar','p-sl'],recibido:['Recibido','p-sl'],revision:['En revisión','p-warn'],devuelto:['Devuelto para corregir','p-bad'],aprobado:['Aprobado','p-ok'],no_aprobado:['No aprobado','p-bad']};
 const KDOCS=['Informe médico','Orden o autorización','Resultados de laboratorio o imagen','Récipe o indicaciones','Factura proforma o presupuesto','Otro'];
 const docList=c=>(c.docs||[]).map(d=>`<li>${esc(d.tipo)}: ${fileLink(d.name,d.path)}</li>`).join('')||'<li class="mut">Sin documentos</li>';
-function casoCard(c,emp){const s=S.sols.find(x=>x.caso===c.id);return `<article class="card"><div><div class="mut small">${esc(c.id)} · cargado el ${fd(c.fcarga)}${emp?' · '+esc(P(c.prov).name):''}</div><h3 style="margin:4px 0">Caso ${esc(c.caso)} · ${esc(c.servicio)}</h3>
- <div class="small">Atención del ${fd(c.fecha)}${c.ciudad?' · '+esc(c.ciudad):''} · monto ${money(c.monto)}${c.estado==='aprobado'&&c.aprobado!=null&&c.aprobado!==c.monto?` · <b>aprobado ${money(c.aprobado)}</b>`:''}</div></div>
- <div class="acts">${pill(...KST[c.estado])}${!emp&&c.estado==='devuelto'?`<button class="btn pri" data-act="newCaso" data-id="${esc(c.id)}">Corregir y reenviar</button>`:''}${emp&&['recibido','revision'].includes(c.estado)?`<button class="btn pri" data-act="revCaso" data-id="${esc(c.id)}">Revisar</button>`:''}${emp?`<button class="btn" data-act="revCaso" data-id="${esc(c.id)}" data-ver="1">Ver</button>${S.sols.some(x=>x.caso===c.id)?'':delBtn('cas',c.id)}`:''}</div>
+/* Casos que vienen de la app de coordinación (carpeta del caso en el Drive): datos del paciente, etapa y expediente. */
+const RUET=['','Notificado','Paciente en sitio','Informe enviado','En atención','Cerrado'];
+const drvLink=(id,n)=>`<a href="https://drive.google.com/file/d/${encodeURIComponent(id)}/view" target="_blank" rel="noopener">${esc(n)}</a>`;
+const casoListo=c=>!c.drive||c.drive.etapa>=5||/cerrado/i.test(c.drive.estado||'');
+function casoDrive(c){const d=c.drive;if(!d)return'';const ar=d.arch||[];
+ return `<div class="info"><b>Paciente:</b> ${esc(d.paciente)}${d.edad?` (${esc(d.edad)} años)`:''}${d.cedula?' · C.I. '+esc(d.cedula):''} · <b>Motivo:</b> ${esc(d.motivo)} · prioridad ${esc(d.prioridad)}
+ <br><b>Coordinación:</b> ${esc(d.estado||RUET[d.etapa]||'')} (etapa ${d.etapa} de 5)${d.desenlace?' · desenlace: '+esc(d.desenlace):''}${d.protocolo?' · protocolo '+esc(d.protocolo):''}${d.aseguradora?`<br><b>Cliente:</b> ${esc(d.aseguradora)}${d.colectivo&&d.colectivo!==d.aseguradora?' · '+esc(d.colectivo):''}${d.plan?' · '+esc(d.plan):''}`:''}
+ ${(d.items||[]).length?`<details style="margin-top:4px"><summary class="small">Ítems realizados (${d.items.length})</summary><ul class="ul">${d.items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></details>`:''}</div>
+ <details class="full"><summary>Expediente del caso en el Drive (${ar.length+(d.informe&&!ar.some(a=>d.informe.includes(a.id))?1:0)})</summary><ul class="ul">${ar.map(a=>`<li>${esc(a.t||'Documento')}: ${drvLink(a.id,a.n)} <span class="mut small">${fd(a.f)}</span></li>`).join('')}${d.informe&&!ar.some(a=>d.informe.includes(a.id))?`<li>Informe médico: <a href="${esc(d.informe)}" target="_blank" rel="noopener">abrir</a></li>`:''}${!ar.length&&!d.informe?'<li class="mut">Sin documentos todavía</li>':''}</ul>${d.carpeta?`<p class="small" style="margin:6px 0 0"><a href="https://drive.google.com/drive/folders/${encodeURIComponent(d.carpeta)}" target="_blank" rel="noopener">Abrir la carpeta del caso</a></p>`:''}</details>`}
+function casoCard(c,emp){const s=S.sols.find(x=>x.caso===c.id),dv=!!c.drive;return `<article class="card"><div><div class="mut small">${dv?`Caso de coordinación · ${esc(c.drive.id)} · notificado el ${fd(c.fecha)}`:`${esc(c.id)} · cargado el ${fd(c.fcarga)}`}${emp?' · '+esc(P(c.prov).name):''}</div><h3 style="margin:4px 0">Caso ${esc(c.caso)} · ${esc(c.servicio)}</h3>
+ <div class="small">Atención del ${fd(c.fecha)}${c.ciudad?' · '+esc(c.ciudad):''} · ${c.monto==null?'<span class="mut">monto por indicar</span>':'monto '+money(c.monto)}${c.estado==='aprobado'&&c.aprobado!=null&&c.aprobado!==c.monto?` · <b>aprobado ${money(c.aprobado)}</b>`:''}</div></div>
+ <div class="acts">${pill(...KST[c.estado])}${!emp&&c.estado==='abierto'?(casoListo(c)?`<button class="btn pri" data-act="newCaso" data-id="${esc(c.id)}">Completar y enviar</button>`:'<span class="small mut">Podrás enviarlo cuando coordinación cierre el caso</span>'):''}${!emp&&c.estado==='devuelto'?`<button class="btn pri" data-act="newCaso" data-id="${esc(c.id)}">Corregir y reenviar</button>`:''}${emp&&['recibido','revision'].includes(c.estado)?`<button class="btn pri" data-act="revCaso" data-id="${esc(c.id)}">Revisar</button>`:''}${emp?`<button class="btn" data-act="revCaso" data-id="${esc(c.id)}" data-ver="1">Ver</button>${S.sols.some(x=>x.caso===c.id)||dv?'':delBtn('cas',c.id)}`:''}</div>
  ${c.obs&&['devuelto','no_aprobado'].includes(c.estado)?`<div class="why"><b>${c.estado==='devuelto'?'Qué corregir':'Motivo'}:</b> ${esc(c.obs)}</div>`:c.obs?`<div class="info">${esc(c.obs)}</div>`:''}
- ${s?`<div class="info">Solicitud de factura ${esc(s.id)} por ${money(s.monto)} · ${esc(SST[s.estado][0])}</div>`:''}
- <details class="full"><summary>Documentos del caso (${(c.docs||[]).length})</summary><ul class="ul">${docList(c)}</ul></details></article>`}
+ ${s?`<div class="info">Solicitud de factura ${esc(s.id)} por ${money(s.monto)} · ${esc(SST[s.estado][0])}</div>`:''}${casoDrive(c)}
+ <details class="full"><summary>${dv?'Documentos cargados en el portal':'Documentos del caso'} (${(c.docs||[]).length})</summary><ul class="ul">${docList(c)}</ul></details></article>`}
 function minutaBox(m,emp){const pend=(m.acuerdos||[]).filter(a=>a.estado!=='cumplido');return `<article class="card"><div><div class="mut small">${esc(m.id)} · reunión del ${fd(m.fecha)}${emp?' · '+esc(P(m.prov).name):''}</div><h3 style="margin:4px 0">${esc(m.titulo)}</h3>
  ${m.participantes?`<div class="small mut">Participantes: ${esc(m.participantes)}</div>`:''}</div>
  <div class="acts">${m.conforme?pill('Leída y conforme · '+fd(m.conforme.fecha),'p-ok'):pill('Por confirmar','p-warn')}${!emp&&!m.conforme?`<button class="btn pri" data-act="okMin" data-id="${esc(m.id)}">Confirmar lectura</button>`:''}${emp?`<button class="btn" data-act="editMin" data-id="${esc(m.id)}">Editar</button>${delBtn('mins',m.id)}`:''}</div>
@@ -274,8 +283,8 @@ inicio(){const p=P(S.prov),ms=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompar
  <div class="grid2"><div class="panel"><h3>Requiere tu atención</h3>${todo.length?`<ul class="list">${todo.map(([t,tab])=>`<li><span>${esc(t)}</span><button class="btn" data-act="tab" data-v="${tab}">Ir</button></li>`).join('')}</ul>`:`<p class="mut">No tienes trámites pendientes.</p>`}</div>
  <div class="panel"><h3>Mi expediente</h3><p style="margin:10px 0 0"><b>${ok} de ${ex.length} documentos al día</b> (${pct} %)</p><div class="prog"><i style="width:${pct}%"></i></div><button class="btn" data-act="tab" data-v="exp">Ver expediente</button></div></div>`},
 cas(){const l=[...mine(S.cas)].sort((a,b)=>(b.fcarga||'').localeCompare(a.fcarga||''));
- return `<div class="head"><div><h2>Casos</h2><p class="mut small" style="margin:6px 0 0">Carga el expediente de cada caso atendido: informe médico, autorización y soportes. Revisamos cada caso y, si se aprueba, te pedimos la factura de ese caso.</p></div><button class="btn pri" data-act="newCaso">Cargar caso</button></div>
- ${l.length?`<div class="cards">${l.map(c=>casoCard(c,false)).join('')}</div>`:'<div class="empty">Aún no has cargado casos.</div>'}`},
+ return `<div class="head"><div><h2>Casos</h2><p class="mut small" style="margin:6px 0 0">Aquí ves los casos que te envía la coordinación de Nueve Once, con su expediente. Cuando el caso se cierra, indica el monto, agrega los soportes y envíalo. También puedes cargar un caso tú mismo. Revisamos cada caso y, si se aprueba, te pedimos la factura de ese caso.</p></div><button class="btn pri" data-act="newCaso">Cargar caso</button></div>
+ ${l.length?`<div class="cards">${l.map(c=>casoCard(c,false)).join('')}</div>`:'<div class="empty">Aún no tienes casos.</div>'}`},
 min(){const l=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompare(a.fecha));
  return `<div class="head"><div><h2>Minutas</h2><p class="mut small" style="margin:6px 0 0">Acuerdos de las reuniones con Grupo Nueve Once. Confirma que leíste cada minuta y cumple los acuerdos a tu cargo.</p></div></div>
  ${l.length?`<div class="cards">${l.map(m=>minutaBox(m,false)).join('')}</div>`:'<div class="empty">Todavía no hay minutas.</div>'}`}
@@ -520,7 +529,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612151530';
+const VALV='202612151640';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -543,8 +552,8 @@ pag(){const q=(S.pq||'').toLowerCase(),l=[...S.pags].filter(g=>!q||P(g.prov).nam
  ${l.length?fechas.map(f=>{const del=l.filter(g=>g.fecha===f);return `<h3 style="margin:18px 0 8px">${fd(f)} · ${del.length} pago${del.length>1?'s':''} · ${bs(del.reduce((t,g)=>t+g.bs,0))}</h3><div class="cards">${del.map(g=>pagoCard(g,true)).join('')}</div>`}).join(''):'<div class="empty">No hay pagos registrados.</div>'}`}};
 const EVRU={
 cas(){const f=S.kf||'pend',l=S.cas.filter(c=>f==='todos'||(f==='pend'?['recibido','revision'].includes(c.estado):c.estado===f)).sort((a,b)=>(b.fcarga||'').localeCompare(a.fcarga||''));
- const F=[['pend','Por revisar'],['devuelto','Devueltos'],['aprobado','Aprobados'],['no_aprobado','No aprobados'],['todos','Todos']];
- return `<div class="head"><div><h2>Casos de la red de urgencias</h2><p class="mut small" style="margin:6px 0 0">Cada caso llega con su expediente. Al aprobarlo se crea la solicitud de factura por el monto aprobado, con la tasa BCV del día.</p></div></div>
+ const F=[['pend','Por revisar'],['abierto','En curso (coordinación)'],['devuelto','Devueltos'],['aprobado','Aprobados'],['no_aprobado','No aprobados'],['todos','Todos']];
+ return `<div class="head"><div><h2>Casos de la red de urgencias</h2><p class="mut small" style="margin:6px 0 0">Los casos de la app de coordinación llegan solos con su carpeta del Drive y quedan «En curso» hasta que la clínica indica el monto y los envía. Cada caso llega con su expediente. Al aprobarlo se crea la solicitud de factura por el monto aprobado, con la tasa BCV del día.</p></div></div>
  <div class="filters" role="group" aria-label="Filtrar casos">${F.map(([k,t])=>`<button data-act="kf" data-v="${k}" aria-pressed="${f===k}">${t} (${k==='todos'?S.cas.length:k==='pend'?S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length:S.cas.filter(c=>c.estado===k).length})</button>`).join('')}</div>
  ${l.length?`<div class="cards">${l.map(c=>casoCard(c,true)).join('')}</div>`:'<div class="empty">No hay casos en este filtro.</div>'}`},
 min(){const sueltas=S.mins.filter(m=>!m.grupo),grupos=Object.values(S.mins.filter(m=>m.grupo).reduce((a,m)=>((a[m.grupo]=a[m.grupo]||[]).push(m),a),{}));
@@ -853,18 +862,18 @@ verCob(e){const p=P(e.dataset.id),l=p.cob||[];
  modal(`<div class="mut small">${esc(p.id)} · ${esc(cobTxt(p))}</div><h2 style="margin:6px 0 12px">Zonas de cobertura · ${esc(p.name)}</h2>
  ${cobDetail(p)}
  <div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div>`,null,true)},
-newCaso(e){const rep=e&&e.dataset&&e.dataset.id?S.cas.find(x=>x.id===e.dataset.id):null,c=rep||{};
- modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">${rep?'Corregir caso '+esc(rep.caso):'Cargar caso'}</h2>${rep&&rep.obs?`<div class="full why"><b>Qué corregir:</b> ${esc(rep.obs)}</div>`:''}
- <label>N.º de caso<input name="caso" required value="${esc(c.caso||'')}"></label><label>Fecha de la atención<input type="date" name="fecha" required value="${c.fecha||today()}"></label>
+newCaso(e){const rep=e&&e.dataset&&e.dataset.id?S.cas.find(x=>x.id===e.dataset.id):null,c=rep||{},dv=!!(rep&&rep.drive),ab=dv&&rep.estado==='abierto';
+ modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">${ab?'Completar caso '+esc(rep.caso):rep?'Corregir caso '+esc(rep.caso):'Cargar caso'}</h2>${rep&&rep.obs?`<div class="full why"><b>Qué corregir:</b> ${esc(rep.obs)}</div>`:''}${dv?`<p class="full small mut" style="margin:0 0 8px">El expediente de coordinación (informe inicial y demás documentos de la carpeta del caso) ya está incluido. Indica el monto y agrega tus soportes.</p>`:''}
+ <label>N.º de caso<input name="caso" required value="${esc(c.caso||'')}" ${dv?'readonly':''}></label><label>Fecha de la atención<input type="date" name="fecha" required value="${c.fecha||today()}"></label>
  <label>Servicio<select name="servicio">${['Atención de urgencia','Hospitalización','Laboratorio','Imagenología','Cirugía','Consulta','Otro'].map(x=>`<option ${c.servicio===x?'selected':''}>${x}</option>`).join('')}</select></label>
  <label>Monto (USD)<input type="number" name="monto" step="0.01" min="0.01" required value="${c.monto||''}"></label>
  <label class="full">Ciudad<input name="ciudad" value="${esc(c.ciudad||'')}"></label>
- <h3 class="full" style="margin:8px 0 4px">Expediente del caso</h3><p class="full small mut" style="margin:0 0 8px">Sube al menos el informe médico. ${rep?'Los documentos que ya cargaste se conservan; agrega los que falten o estén corregidos.':''}</p>
+ <h3 class="full" style="margin:8px 0 4px">Expediente del caso</h3><p class="full small mut" style="margin:0 0 8px">${dv?'Opcional: agrega soportes que no estén en la carpeta del caso.':'Sube al menos el informe médico.'} ${rep&&!ab?'Los documentos que ya cargaste se conservan; agrega los que falten o estén corregidos.':''}</p>
  ${KDOCS.map((t,i)=>`<label>${t}${i===0&&!rep?' *':''}<input type="file" name="d${i}" accept=".pdf,image/*" ${i===0&&!rep?'required':''}></label>`).join('')}
  <label class="full">Comentario (opcional)<input name="com" value=""></label><div class="full">${foot(rep?'Reenviar caso':'Enviar caso')}</div></form>`,f=>{
  const d=new FormData(f),docs=KDOCS.map((t,i)=>{const fl=d.get('d'+i);return fileOK(fl)?{tipo:t,name:fl.name,path:UP['d'+i]||''}:null}).filter(Boolean);
  const base={caso:d.get('caso').trim(),fecha:d.get('fecha'),servicio:d.get('servicio'),monto:+(+d.get('monto')).toFixed(2),ciudad:d.get('ciudad').trim(),com:d.get('com').trim(),fcarga:today(),estado:'recibido',obs:''};
- if(rep){Object.assign(rep,base,{docs:[...(rep.docs||[]),...docs]});close();render();toast('Caso reenviado');return}
+ if(rep){if(dv)base.caso=rep.caso;Object.assign(rep,base,{docs:[...(rep.docs||[]),...docs]});close();render();toast(ab?'Caso enviado a revisión':'Caso reenviado');return}
  const id=nextId('CA');S.cas.push({id,prov:S.prov,...base,docs});close();render();toast(`Caso ${base.caso} enviado`)})},
 revCaso(e){const c=S.cas.find(x=>x.id===e.dataset.id),p=P(c.prov),ver=e.dataset.ver==='1'||!['recibido','revision'].includes(c.estado);
  if(!ver&&c.estado==='recibido'){c.estado='revision';render()}
