@@ -530,7 +530,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612151925';
+const VALV='202612161335';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -1037,10 +1037,13 @@ newGuardia(){const l=S.provs.filter(p=>!isRU(p)).sort((a,b)=>a.name.localeCompar
  <label class="full">Proveedor<select name="prov" required>${l.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.estado||'')}</option>`).join('')}</select></label>
  <label>Monto a facturar (USD)<input name="monto" type="number" min="0.01" step="0.01" required></label><label>Fecha de la guardia (opcional)<input name="gfecha" type="date"></label>
  <label class="full">Descripción (opcional)<input name="gdesc" placeholder="Ej.: evento, lugar u horario"></label>
- <p class="full small mut" style="margin:0">${t?`Tasa BCV de referencia: ${nf(t.v,4)} del ${fd(t.d)}.`:'Sin tasa BCV registrada para hoy.'}</p>
+ <label>Tasa BCV (Bs por USD)<input name="tasa" type="number" min="0.0001" step="0.0001" required value="${t?t.v:''}" placeholder="Ej.: 934.2954"></label>
+ <p class="small mut" style="margin:24px 0 0">${t?`Tasa registrada en el portal: ${nf(t.v,4)} del ${fd(t.src||t.d)}. Cámbiala si la del día es otra.`:'No hay tasa BCV registrada para hoy: indícala.'}</p>
  <label class="chk full"><input type="checkbox" name="mail" checked><span>Preparar el correo al proveedor con la solicitud</span></label><div class="full">${foot('Crear solicitud')}</div></form>`,f=>{
- const d=new FormData(f),m=+(+d.get('monto')).toFixed(2);if(!(m>0)){toast('Indica el monto');return}
- const s={id:nextId('SF',S.sols.filter(x=>/^SF-/.test(x.id))),prov:d.get('prov'),tipo:'guardia',rel:'',gfecha:d.get('gfecha')||'',gdesc:d.get('gdesc').trim(),monto:m,estado:'pendiente',fecha:today(),tasa:rateFor(today())};
+ const d=new FormData(f),m=+(+d.get('monto')).toFixed(2),tv=r4(d.get('tasa'));if(!(m>0)){toast('Indica el monto');return}if(!(tv>0)){toast('Indica la tasa BCV');return}
+ // La tasa indicada queda guardada como tasa BCV del día si aún no había una registrada.
+ if(!DATA.rates[today()]){DATA.rates[today()]=tv;RK=Object.keys(DATA.rates).sort()}
+ const s={id:nextId('SF',S.sols.filter(x=>/^SF-/.test(x.id))),prov:d.get('prov'),tipo:'guardia',rel:'',gfecha:d.get('gfecha')||'',gdesc:d.get('gdesc').trim(),monto:m,estado:'pendiente',fecha:today(),tasa:{v:tv,d:today(),src:today()}};
  s.concepto='la guardia de prevención'+(s.gdesc?' ('+s.gdesc+')':'')+(s.gfecha?' del '+fd(s.gfecha):'');
  S.sols.push(s);render();if(d.get('mail'))mailModal('solicitud',s);else{close();toast(`Solicitud ${s.id} creada`)}});
  const f=$('#modal form'),ps=f.querySelector('[name=prov]');f.dataset.prov=ps.value;ps.addEventListener('change',()=>f.dataset.prov=ps.value)},
