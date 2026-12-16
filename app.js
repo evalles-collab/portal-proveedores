@@ -199,7 +199,8 @@ const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de co
  emp:[['res','Bandeja'],['prv','Proveedores'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
 const medAplica=id=>!!(DATA.medsync&&(DATA.medsync.provs||[]).includes(id));
 const conMed=(l,despues)=>{const i=l.findIndex(t=>t[0]===despues);return [...l.slice(0,i+1),['med',S.role==='emp'?'Medicamentos AMD':'Medicamentos'],...l.slice(i+1)]};
-const tabsNow=()=>S.role==='emp'?conMed(TABS.emp,'cas'):(isRU(P(S.prov))?TABS.ru:medAplica(S.prov)?conMed(TABS.prov,'cob'):TABS.prov);
+const tabsMulti=()=>{const l=[...TABS.prov],i=l.findIndex(t=>t[0]==='rel');l.splice(i+1,0,['cas','Casos']);return l};
+const tabsNow=()=>{if(S.role==='emp')return conMed(TABS.emp,'cas');const p=P(S.prov);if(isRU(p))return TABS.ru;const l=isMulti(p)?tabsMulti():TABS.prov;return medAplica(S.prov)?conMed(l,'cob'):l};
 function counts(){if(S.role==='prov')return{pag:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,cas:mine(S.cas).filter(c=>c.estado==='devuelto').length,min:mine(S.mins).filter(m=>!m.conforme).length,exp:expOf(S.prov).filter(r=>['rechazado','vencido','porvencer'].includes(dst(r))).length,rel:mine(S.rels).filter(r=>r.estado==='devuelta').length,fac:mine(S.sols).filter(s=>s.estado==='pendiente'||s.estado==='rechazada').length,nd:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,inc:mine(S.incs).filter(i=>i.estado==='esperando').length};
  return{pag:S.sols.filter(s=>s.estado==='validada').length,cas:S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length,exp:S.recs.filter(r=>r.rev==='pendiente').length,rel:S.rels.filter(r=>r.estado==='revision'||r.estado==='recibida').length,fac:S.sols.filter(s=>s.estado==='enviada').length,nd:S.nds.filter(n=>n.estado==='enviada').length,inc:S.incs.filter(i=>i.estado==='abierta').length}}
 
@@ -212,14 +213,19 @@ function render(){if(!ME)return;
  // En el validador no se vuelve a dibujar la vista: se perdería lo que el usuario tiene cargado en la herramienta.
  $('#view').classList.toggle('vwide',S.role==='emp'&&S.tab==='val');
  if(S.role==='emp'&&S.tab==='val'&&$('#valframe')&&VALPATH){save();return}
- $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
+ $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]||PVRU[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
  if(S.tab==='fac')setTimeout(histFac,0);
  if(S.tab==='med')setTimeout(medView,0);
 }
 
 /* ---------- Red de urgencias: casos y minutas ---------- */
-const isRU=p=>!!p&&/urgenc/i.test(p.cat||'');
-const KST={abierto:['Por completar','p-sl'],recibido:['Recibido','p-sl'],revision:['En revisión','p-warn'],devuelto:['Devuelto para corregir','p-bad'],aprobado:['Aprobado','p-ok'],no_aprobado:['No aprobado','p-bad']};
+/* Tipos de proveedor: APH, RED URGENCIAS o MULTIPLE (presta los dos servicios y ve las opciones de ambos). */
+const isMulti=p=>!!p&&/m[uú]ltiple/i.test(p.cat||'');
+const isRU=p=>!!p&&/urgenc/i.test(p.cat||'')&&!isMulti(p);           // solo Red de urgencias
+const tieneRU=p=>!!p&&(isRU(p)||isMulti(p));                          // presta Red de urgencias
+const tieneAPH=p=>!!p&&!isRU(p);                                      // presta APH
+const catTxt=p=>isMulti(p)?'Múltiple (APH y Red de urgencias)':isRU(p)?'Red de urgencias':(p&&p.cat)||'APH';
+const KST={abierto:['En atención (coordinación)','p-sl'],recibido:['Recibido','p-sl'],revision:['En revisión','p-warn'],devuelto:['Devuelto para corregir','p-bad'],aprobado:['Aprobado','p-ok'],no_aprobado:['No aprobado','p-bad']};
 const KDOCS=['Informe médico','Orden o autorización','Resultados de laboratorio o imagen','Récipe o indicaciones','Factura proforma o presupuesto','Otro'];
 const docList=c=>(c.docs||[]).map(d=>`<li>${esc(d.tipo)}: ${fileLink(d.name,d.path)}</li>`).join('')||'<li class="mut">Sin documentos</li>';
 /* Casos que vienen de la app de coordinación (carpeta del caso en el Drive): datos del paciente, etapa y expediente. */
@@ -233,7 +239,7 @@ function casoDrive(c){const d=c.drive;if(!d)return'';const ar=d.arch||[];
  <details class="full"><summary>Expediente del caso en el Drive (${ar.length+(d.informe&&!ar.some(a=>d.informe.includes(a.id))?1:0)})</summary><ul class="ul">${ar.map(a=>`<li>${esc(a.t||'Documento')}: ${drvLink(a.id,a.n)} <span class="mut small">${fd(a.f)}</span></li>`).join('')}${d.informe&&!ar.some(a=>d.informe.includes(a.id))?`<li>Informe médico: <a href="${esc(d.informe)}" target="_blank" rel="noopener">abrir</a></li>`:''}${!ar.length&&!d.informe?'<li class="mut">Sin documentos todavía</li>':''}</ul>${d.carpeta?`<p class="small" style="margin:6px 0 0"><a href="https://drive.google.com/drive/folders/${encodeURIComponent(d.carpeta)}" target="_blank" rel="noopener">Abrir la carpeta del caso</a></p>`:''}</details>`}
 function casoCard(c,emp){const s=S.sols.find(x=>x.caso===c.id),dv=!!c.drive;return `<article class="card"><div><div class="mut small">${dv?`Caso de coordinación · ${esc(c.drive.id)} · notificado el ${fd(c.fecha)}`:`${esc(c.id)} · cargado el ${fd(c.fcarga)}`}${emp?' · '+esc(P(c.prov).name):''}</div><h3 style="margin:4px 0">Caso ${esc(c.caso)} · ${esc(c.servicio)}</h3>
  <div class="small">Atención del ${fd(c.fecha)}${c.ciudad?' · '+esc(c.ciudad):''} · ${c.monto==null?'<span class="mut">monto por indicar</span>':'monto '+money(c.monto)}${c.estado==='aprobado'&&c.aprobado!=null&&c.aprobado!==c.monto?` · <b>aprobado ${money(c.aprobado)}</b>`:''}</div></div>
- <div class="acts">${pill(...KST[c.estado])}${!emp&&c.estado==='abierto'?(casoListo(c)?`<button class="btn pri" data-act="newCaso" data-id="${esc(c.id)}">Completar y enviar</button>`:'<span class="small mut">Podrás enviarlo cuando coordinación cierre el caso</span>'):''}${!emp&&c.estado==='devuelto'?`<button class="btn pri" data-act="newCaso" data-id="${esc(c.id)}">Corregir y reenviar</button>`:''}${emp&&['recibido','revision'].includes(c.estado)?`<button class="btn pri" data-act="revCaso" data-id="${esc(c.id)}">Revisar</button>`:''}${emp?`<button class="btn" data-act="revCaso" data-id="${esc(c.id)}" data-ver="1">Ver</button>${S.sols.some(x=>x.caso===c.id)||dv?'':delBtn('cas',c.id)}`:''}</div>
+ <div class="acts">${pill(...KST[c.estado])}${!emp&&c.estado==='abierto'?'<span class="small mut">Al cerrarse pasa solo a revisión; si se aprueba, te pediremos la factura</span>':''}${!emp&&c.estado==='devuelto'?`<button class="btn pri" data-act="newCaso" data-id="${esc(c.id)}">Corregir y reenviar</button>`:''}${emp&&['recibido','revision'].includes(c.estado)?`<button class="btn pri" data-act="revCaso" data-id="${esc(c.id)}">Revisar</button>`:''}${emp?`<button class="btn" data-act="revCaso" data-id="${esc(c.id)}" data-ver="1">Ver</button>${S.sols.some(x=>x.caso===c.id)||dv?'':delBtn('cas',c.id)}`:''}</div>
  ${c.obs&&['devuelto','no_aprobado'].includes(c.estado)?`<div class="why"><b>${c.estado==='devuelto'?'Qué corregir':'Motivo'}:</b> ${esc(c.obs)}</div>`:c.obs?`<div class="info">${esc(c.obs)}</div>`:''}
  ${s?`<div class="info">Solicitud de factura ${esc(s.id)} por ${money(s.monto)} · ${esc(SST[s.estado][0])}</div>`:''}${casoDrive(c)}
  <details class="full"><summary>${dv?'Documentos cargados en el portal':'Documentos del caso'} (${(c.docs||[]).length})</summary><ul class="ul">${docList(c)}</ul></details></article>`}
@@ -284,7 +290,7 @@ inicio(){const p=P(S.prov),ms=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompar
  <div class="grid2"><div class="panel"><h3>Requiere tu atención</h3>${todo.length?`<ul class="list">${todo.map(([t,tab])=>`<li><span>${esc(t)}</span><button class="btn" data-act="tab" data-v="${tab}">Ir</button></li>`).join('')}</ul>`:`<p class="mut">No tienes trámites pendientes.</p>`}</div>
  <div class="panel"><h3>Mi expediente</h3><p style="margin:10px 0 0"><b>${ok} de ${ex.length} documentos al día</b> (${pct} %)</p><div class="prog"><i style="width:${pct}%"></i></div><button class="btn" data-act="tab" data-v="exp">Ver expediente</button></div></div>`},
 cas(){const l=[...mine(S.cas)].sort((a,b)=>(b.fcarga||'').localeCompare(a.fcarga||''));
- return `<div class="head"><div><h2>Casos</h2><p class="mut small" style="margin:6px 0 0">Aquí ves los casos que te envía la coordinación de Nueve Once, con su expediente. Cuando el caso se cierra, indica el monto, agrega los soportes y envíalo. También puedes cargar un caso tú mismo. Revisamos cada caso y, si se aprueba, te pedimos la factura de ese caso.</p></div><button class="btn pri" data-act="newCaso">Cargar caso</button></div>
+ return `<div class="head"><div><h2>Casos</h2><p class="mut small" style="margin:6px 0 0">Aquí ves los casos que te envía la coordinación de Nueve Once, con su expediente. No tienes que cargar nada: cuando coordinación cierra el caso, su expediente queda completo y pasa solo a revisión. Si se aprueba, te pedimos la factura de ese caso en Facturas. Si atendiste un caso que no aparece aquí, puedes cargarlo tú.</p></div><button class="btn pri" data-act="newCaso">Cargar caso</button></div>
  ${l.length?`<div class="cards">${l.map(c=>casoCard(c,false)).join('')}</div>`:'<div class="empty">Aún no tienes casos.</div>'}`},
 min(){const l=[...mine(S.mins)].sort((a,b)=>b.fecha.localeCompare(a.fecha));
  return `<div class="head"><div><h2>Minutas</h2><p class="mut small" style="margin:6px 0 0">Acuerdos de las reuniones con Grupo Nueve Once. Confirma que leíste cada minuta y cumple los acuerdos a tu cargo.</p></div></div>
@@ -530,7 +536,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612161335';
+const VALV='202612161420';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -554,7 +560,7 @@ pag(){const q=(S.pq||'').toLowerCase(),l=[...S.pags].filter(g=>!q||P(g.prov).nam
 const EVRU={
 cas(){const f=S.kf||'pend',l=S.cas.filter(c=>f==='todos'||(f==='pend'?['recibido','revision'].includes(c.estado):c.estado===f)).sort((a,b)=>(b.fcarga||'').localeCompare(a.fcarga||''));
  const F=[['pend','Por revisar'],['abierto','En curso (coordinación)'],['devuelto','Devueltos'],['aprobado','Aprobados'],['no_aprobado','No aprobados'],['todos','Todos']];
- return `<div class="head"><div><h2>Casos de la red de urgencias</h2><p class="mut small" style="margin:6px 0 0">Los casos de la app de coordinación llegan solos con su carpeta del Drive y quedan «En curso» hasta que la clínica indica el monto y los envía. Cada caso llega con su expediente. Al aprobarlo se crea la solicitud de factura por el monto aprobado, con la tasa BCV del día.</p></div></div>
+ return `<div class="head"><div><h2>Casos de la red de urgencias</h2><p class="mut small" style="margin:6px 0 0">Los casos de la app de coordinación llegan solos con su carpeta del Drive. Mientras coordinación los atiende quedan «En curso»; al cerrarse (expediente completo) pasan solos a «Por revisar»: indica el monto aprobado y se crea la solicitud de factura. La clínica solo carga la factura. Cada caso llega con su expediente. Al aprobarlo se crea la solicitud de factura por el monto aprobado, con la tasa BCV del día.</p></div></div>
  <div class="filters" role="group" aria-label="Filtrar casos">${F.map(([k,t])=>`<button data-act="kf" data-v="${k}" aria-pressed="${f===k}">${t} (${k==='todos'?S.cas.length:k==='pend'?S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length:S.cas.filter(c=>c.estado===k).length})</button>`).join('')}</div>
  ${l.length?`<div class="cards">${l.map(c=>casoCard(c,true)).join('')}</div>`:'<div class="empty">No hay casos en este filtro.</div>'}`},
 min(){const sueltas=S.mins.filter(m=>!m.grupo),grupos=Object.values(S.mins.filter(m=>m.grupo).reduce((a,m)=>((a[m.grupo]=a[m.grupo]||[]).push(m),a),{}));
@@ -588,7 +594,7 @@ inicio(){const p=P(S.prov),e=last(p),c=p.clase,ex=expOf(S.prov),nx=ex.filter(r=>
   <div class="mut small">${esc(p.id)}${p.rif?' · RIF '+esc(p.rif):''}</div><h2 style="margin:6px 0 8px">${esc(p.name)}</h2>
   <div class="btns" style="font-weight:600;align-items:center">${c?`Proveedor tipo ${esc(c)}`:'Sin tipo asignado'} ${statTag(p.status)}</div>
   ${e?`<div class="score" style="margin-top:12px;color:${noteColor(e.nota)}">${fmtN(e.nota)}<span class="mut" style="font-size:18px"> / 5</span></div><div class="small"><b>Nota global de ${esc(e.per.toLowerCase())}</b>${r?` · puesto ${r[0]} de ${r[1]}`:''}</div>`:''}</div></div>
-  <div class="facts"><span><b>Base:</b> ${esc(p.ciudad)}, ${esc(p.estado)}</span>${p.horario?`<span><b>Horario:</b> ${esc(p.horario)}</span>`:''}${p.cat?`<span><b>Categoría:</b> ${esc(p.cat)}</span>`:''}</div></div>
+  <div class="facts"><span><b>Base:</b> ${esc(p.ciudad)}, ${esc(p.estado)}</span>${p.horario?`<span><b>Horario:</b> ${esc(p.horario)}</span>`:''}${p.cat?`<span><b>Categoría:</b> ${esc(catTxt(p))}</span>`:''}</div></div>
   <div><h3 style="margin-bottom:14px">Calificación por área</h3>${e?`<div class="crit">${areaRows(e)}</div>
   ${(b=>b?`<p class="small" style="margin:12px 0 0"><b>${esc(b.a)}:</b> ${esc(b.n)} (${esc(b.lv)})</p>`:'')(e.areas.find(a=>/^Bono/.test(a.a)))}<p class="small mut" style="margin:12px 0 0">Escala de 1 (muy bajo) a 5 (muy bueno), con los mismos cortes para toda la red.</p>`
   :`<p class="mut">Todavía no tienes evaluaciones registradas. Cuando se publique la del mes, aquí verás tu nota por área.</p>`}</div></section>
@@ -641,7 +647,7 @@ inc(){const l=incList(mine(S.incs));
 };
 
 /* ---------- Vista equipo interno ---------- */
-function provRows(){const q=S.q.trim().toLowerCase();let l=S.provs.filter(p=>(!q||[p.name,p.rif,p.ciudad,p.estado,p.contacto,p.email,p.id].join(' ').toLowerCase().includes(q))&&(!S.fc||(S.fc==='-'?!p.clase:p.clase===S.fc))&&(!S.fe||p.estado===S.fe)&&(!S.fk||(S.fk==='ru'?isRU(p):!isRU(p)))&&(!S.fs||(S.fs==='-'?!semOf(p):semOf(p)===S.fs)));
+function provRows(){const q=S.q.trim().toLowerCase();let l=S.provs.filter(p=>(!q||[p.name,p.rif,p.ciudad,p.estado,p.contacto,p.email,p.id].join(' ').toLowerCase().includes(q))&&(!S.fc||(S.fc==='-'?!p.clase:p.clase===S.fc))&&(!S.fe||p.estado===S.fe)&&(!S.fk||(S.fk==='ru'?tieneRU(p):S.fk==='multi'?isMulti(p):tieneAPH(p)))&&(!S.fs||(S.fs==='-'?!semOf(p):semOf(p)===S.fs)));
  const nv=p=>{const e=last(p);return e&&e.nota!=null?e.nota:null};
  if(S.so==='desc')l=[...l].sort((a,b)=>(nv(b)??-1)-(nv(a)??-1));else if(S.so==='asc')l=[...l].sort((a,b)=>(nv(a)??9)-(nv(b)??9));
  return l.map(p=>{const e=last(p),s=expStat(p.id),r=rankOf(p),ng=guardiasDe(p.id).length;return `<tr><td>${provCell(p.id)}${ng?`<div class="small p-sl">${ng} guardia${ng>1?'s':''} de prevención</div>`:''}</td><td>${esc(p.ciudad)}<div class="mut small">${esc(p.estado)}</div></td><td class="small" style="overflow-wrap:anywhere">${esc(p.contacto)}<div>${esc(p.email)}</div><div class="mut">${esc(p.tel)}</div></td><td>${statTag(p.status)}</td><td>${isRU(p)?pill('Red de urgencias','p-sl'):claseTag(p.clase)}</td>
@@ -661,7 +667,7 @@ res(){const c=counts(),porPagar=S.sols.filter(s=>s.estado==='validada'),ndPend=S
 prv(){const n=k=>S.provs.filter(p=>p.clase===k).length,est=[...new Set(S.provs.map(p=>p.estado))].sort(),ev=S.provs.filter(p=>last(p)),avg=ev.reduce((t,p)=>t+last(p).nota,0)/(ev.length||1);
  return `<div class="head"><div><h2>Proveedores y clasificación</h2><p class="mut small" style="margin:6px 0 0">${S.provs.length} proveedores · tipo A: ${n('A')} · B: ${n('B')} · C: ${n('C')} · sin tipo: ${n('')}. ${ev.length} evaluados en noviembre, nota media ${fmtN(Math.round(avg*10)/10)} de 5.</p></div><button class="btn pri" data-act="newProv">Nuevo proveedor</button></div>
  <div class="tools"><input id="q" data-in="q" type="search" placeholder="Buscar por nombre, RIF, ciudad o contacto" value="${esc(S.q)}" aria-label="Buscar proveedor">
- <select data-in="fk" aria-label="Filtrar por categoría"><option value="">Todas las categorías</option><option value="aph" ${S.fk==='aph'?'selected':''}>APH</option><option value="ru" ${S.fk==='ru'?'selected':''}>Red de urgencias</option></select>
+ <select data-in="fk" aria-label="Filtrar por categoría"><option value="">Todas las categorías</option><option value="aph" ${S.fk==='aph'?'selected':''}>APH</option><option value="ru" ${S.fk==='ru'?'selected':''}>Red de urgencias</option><option value="multi" ${S.fk==='multi'?'selected':''}>Múltiple (APH y Red)</option></select>
  <select data-in="fc" aria-label="Filtrar por tipo"><option value="">Todos los tipos</option>${['A','B','C'].map(k=>`<option value="${k}" ${S.fc===k?'selected':''}>Tipo ${k}</option>`).join('')}<option value="-" ${S.fc==='-'?'selected':''}>Sin tipo</option></select>
  <select data-in="fe" aria-label="Filtrar por estado"><option value="">Todos los estados</option>${est.map(e=>`<option ${S.fe===e?'selected':''}>${esc(e)}</option>`).join('')}</select>
  <select data-in="fs" aria-label="Filtrar por semáforo"><option value="">Todo semáforo</option>${Object.entries(SEMC).map(([k,[t]])=>`<option value="${k}" ${S.fs===k?'selected':''}>${t}</option>`).join('')}<option value="-" ${S.fs==='-'?'selected':''}>Sin carpeta</option></select>
@@ -880,11 +886,12 @@ newCaso(e){const rep=e&&e.dataset&&e.dataset.id?S.cas.find(x=>x.id===e.dataset.i
 revCaso(e){const c=S.cas.find(x=>x.id===e.dataset.id),p=P(c.prov),ver=e.dataset.ver==='1'||!['recibido','revision'].includes(c.estado);
  if(!ver&&c.estado==='recibido'){c.estado='revision';render()}
  modal(`<form><div class="mut small">${esc(c.id)} · ${esc(p.name)}</div><h2 style="margin:4px 0 8px">Caso ${esc(c.caso)} · ${esc(c.servicio)}</h2>
- <p class="small" style="margin:0 0 8px">Atención del ${fd(c.fecha)}${c.ciudad?' · '+esc(c.ciudad):''} · monto solicitado <b>${money(c.monto)}</b>${c.com?' · '+esc(c.com):''}</p>
- <h3 style="margin:8px 0 4px">Documentos</h3><ul class="ul">${docList(c)}</ul>
+ <p class="small" style="margin:0 0 8px">Atención del ${fd(c.fecha)}${c.ciudad?' · '+esc(c.ciudad):''} · ${c.monto==null?'<span class="mut">monto por definir: indícalo al aprobar</span>':`monto solicitado <b>${money(c.monto)}</b>`}${c.com?' · '+esc(c.com):''}</p>
+ ${c.drive?`<div style="display:grid;gap:8px">${casoDrive(c)}</div>`:''}
+ ${(c.docs||[]).length||!c.drive?`<h3 style="margin:8px 0 4px">Documentos</h3><ul class="ul">${docList(c)}</ul>`:''}
  ${ver?`<p style="margin-top:12px">Estado: ${pill(...KST[c.estado])}${c.obs?' · '+esc(c.obs):''}</p><div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div>`:`
  <label style="margin-top:12px">Resultado<select name="st"><option value="aprobado">Aprobar</option><option value="devuelto">Devolver para corregir</option><option value="no_aprobado">No aprobar</option></select></label>
- <label id="kap">Monto aprobado (USD)<input type="number" name="ap" step="0.01" min="0" value="${c.monto}"></label>
+ <label id="kap">Monto aprobado (USD)<input type="number" name="ap" step="0.01" min="0" value="${c.monto==null?'':c.monto}"${c.drive&&c.drive.protocolo?` placeholder="Según baremo: ${esc(c.drive.protocolo)}"`:''}></label>
  <label>Observación para el proveedor<textarea name="obs" rows="2" placeholder="Obligatoria si se devuelve o no se aprueba"></textarea></label>
  <label class="chk"><input type="checkbox" name="mail" checked><span>Preparar el correo al proveedor</span></label>${foot('Guardar revisión','ok')}`}</form>`,ver?null:f=>{
  const d=new FormData(f),st=d.get('st'),obs=d.get('obs').trim();if(st!=='aprobado'&&!obs){f.querySelector('[name=obs]').focus();toast('Escribe la observación para el proveedor');return}
@@ -894,7 +901,7 @@ revCaso(e){const c=S.cas.find(x=>x.id===e.dataset.id),p=P(c.prov),ver=e.dataset.
  render();if(d.get('mail'))mailModal(sol?'solicitud':'casoEstado',sol||c);else{close();toast(sol?`Caso aprobado. Solicitud ${sol.id} creada`:'Revisión guardada')}},true);
  if(!ver){const f=$('#modal form'),sy=()=>{$('#kap').hidden=f.querySelector('[name=st]').value!=='aprobado'};f.addEventListener('change',sy);sy()}},
 editMin(e){const gid=e&&e.dataset&&e.dataset.g,grupo=gid?S.mins.filter(x=>x.grupo===gid):null,m0=grupo?grupo[0]:e&&e.dataset&&e.dataset.id?S.mins.find(x=>x.id===e.dataset.id):null,m=m0||{acuerdos:[]};
- const all=[...S.provs].sort((a,b)=>a.name.localeCompare(b.name)),nRU=all.filter(isRU).length,nAPH=all.length-nRU;
+ const all=[...S.provs].sort((a,b)=>a.name.localeCompare(b.name)),nRU=all.filter(tieneRU).length,nAPH=all.filter(tieneAPH).length;
  const row=(a,i)=>`<div class="form ac" style="grid-template-columns:minmax(0,3fr) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end"><label>Acuerdo<input name="at${i}" value="${esc(a.texto||'')}"></label><label>Responsable<select name="ar${i}"><option ${a.resp==='Proveedor'?'selected':''}>Proveedor</option><option ${a.resp==='Grupo Nueve Once'?'selected':''}>Grupo Nueve Once</option></select></label><label>Fecha límite<input type="date" name="af${i}" value="${a.fecha||''}"></label><label class="chk" style="margin-bottom:12px"><input type="checkbox" name="ac${i}" ${a.estado==='cumplido'?'checked':''}><span>Cumplido</span></label></div>`;
  modal(`<form class="form"><h2 class="full" style="margin-bottom:12px">${m0?'Editar minuta':'Nueva minuta'}</h2>
  <label class="full">Enviar a<select name="prov" ${m0?'disabled':''}>${grupo?`<option value="*grupo">${esc(m.alcance||'Varios proveedores')} (${grupo.length})</option>`:`<optgroup label="Varios a la vez"><option value="*todos">Todos los proveedores (${all.length})</option>${nAPH&&nRU?`<option value="*aph">Todos APH (${nAPH})</option>`:''}${nRU?`<option value="*ru">Toda la red de urgencias (${nRU})</option>`:''}</optgroup><optgroup label="Un proveedor">${all.map(p=>`<option value="${esc(p.id)}" ${p.id===m.prov?'selected':''}>${esc(p.name)}</option>`).join('')}</optgroup>`}</select></label>
@@ -907,7 +914,7 @@ editMin(e){const gid=e&&e.dataset&&e.dataset.g,grupo=gid?S.mins.filter(x=>x.grup
  const d=new FormData(f),acuerdos=[];let i=0;while(f.querySelector(`[name=at${i}]`)){const t=d.get('at'+i).trim();if(t)acuerdos.push({texto:t,resp:d.get('ar'+i),fecha:d.get('af'+i)||'',estado:d.get('ac'+i)?'cumplido':'pendiente'});i++}
  const a=d.get('arch'),base={fecha:d.get('fecha'),titulo:d.get('titulo').trim(),participantes:d.get('part').trim(),resumen:d.get('res').trim(),acuerdos,...(fileOK(a)?{arch:a.name,archPath:UP.arch||''}:{})};
  if(grupo){grupo.forEach(x=>Object.assign(x,structuredClone(base)));render();if(d.get('mail'))mailBulk(grupo);else{close();toast('Minuta actualizada para '+grupo.length+' proveedores')}return}
- const dest=d.get('prov');if(dest&&dest.startsWith('*')){const sel=dest==='*ru'?all.filter(isRU):dest==='*aph'?all.filter(p=>!isRU(p)):all,g=nextId('MG'),alcance={'*todos':'Todos los proveedores','*aph':'Todos APH','*ru':'Red de urgencias'}[dest];
+ const dest=d.get('prov');if(dest&&dest.startsWith('*')){const sel=dest==='*ru'?all.filter(tieneRU):dest==='*aph'?all.filter(tieneAPH):all,g=nextId('MG'),alcance={'*todos':'Todos los proveedores','*aph':'Todos APH','*ru':'Red de urgencias'}[dest];
   const lista=sel.map(p=>({id:nextId('MI'),prov:p.id,grupo:g,alcance,...structuredClone(base),conforme:null,fpub:today()}));S.mins.push(...lista);render();if(d.get('mail'))mailBulk(lista);else{close();toast(`Minuta publicada para ${lista.length} proveedores`)}return}
  let mm=m0;if(m0)Object.assign(m0,base);else{mm={id:nextId('MI'),prov:dest,...base,conforme:null,fpub:today()};S.mins.push(mm)}
  render();if(d.get('mail'))mailModal('minuta',mm);else{close();toast(m0?'Minuta actualizada':'Minuta publicada')}},true);
@@ -916,7 +923,7 @@ mailMin(e){mailBulk(S.mins.filter(x=>x.grupo===e.dataset.g))},
 okMin(e){const m=S.mins.find(x=>x.id===e.dataset.id);modal(`<form><h2 style="margin-bottom:8px">Confirmar lectura</h2><p>${esc(m.titulo)} · ${fd(m.fecha)}</p><label>Comentario (opcional)<textarea name="c" rows="3"></textarea></label>${foot('Confirmo que leí la minuta','ok')}</form>`,f=>{m.conforme={fecha:today(),comentario:new FormData(f).get('c').trim()};close();render();toast('Lectura confirmada')})},
 newProv(){const n=Math.max(0,...S.provs.map(p=>+(String(p.id).split('-')[1])||0))+1,id='PROV-'+String(n).padStart(3,'0');
  modal(`<form class="form"><h2 class="full" style="margin-bottom:12px">Nuevo proveedor</h2>
- <label class="full">Razón social<input name="name" required></label><label>RIF<input name="rif" placeholder="J-00000000-0"></label><label>Categoría<select name="cat"><option>APH</option><option value="RED URGENCIAS">Red de urgencias</option></select></label>
+ <label class="full">Razón social<input name="name" required></label><label>RIF<input name="rif" placeholder="J-00000000-0"></label><label>Categoría<select name="cat"><option>APH</option><option value="RED URGENCIAS">Red de urgencias</option><option value="MULTIPLE">Múltiple (APH y Red de urgencias)</option></select></label>
  <label>Estado<input name="estado" required></label><label>Ciudad<input name="ciudad" required></label><label>Contacto<input name="contacto"></label><label>Correo<input name="email" type="email" required></label><label>Teléfono<input name="tel"></label><label>Horario<input name="horario" value="24 HORAS"></label>
  <label>Estatus<select name="status"><option>ACTIVO</option><option>EN PROCESO</option></select></label><label>Tipo (APH)<select name="clase"><option value="">Sin tipo</option><option>A</option><option>B</option><option>C</option></select></label>
  <div class="full">${foot('Crear proveedor')}</div></form>`,f=>{const d=Object.fromEntries(new FormData(f));S.provs.push({id,...d,name:d.name.trim().toUpperCase(),claseExcel:d.clase,evals:[],sem:[],serv:''});close();render();toast(`Proveedor ${id} creado`)})},
@@ -1106,31 +1113,50 @@ pay(e){if(e.dataset.id&&!e.dataset.viejo){A.newPago({dataset:{sol:e.dataset.id}}
  render();if(d.get('mail'))mailModal(nd?'ndSolicitud':'facPagada',nd||s);else{close();toast(nd?`Pago registrado. Nota de débito solicitada por ${bs(dif)}`:prevNd?`Pago registrado. La factura ya tiene nota de débito ${prevNd.num||''}`:'Pago registrado sin diferencial')}});
  const m=$('#modal form'),calc=()=>{const d=new FormData(m);const fp=rateOn(d.get('fp'));if(fp&&fp.d===d.get('fp')&&!m.dataset.tpTouched)m.querySelector('[name=tp]').value=fp.v;const d2=new FormData(m);const dif=s.monto*(+d2.get('tp')-+d2.get('te'));$('#calc').innerHTML=`<div class="info">Pago: ${bs(s.monto*+d2.get('tp'))} · Nota de débito: <b>${bs(dif>0?dif:0)}</b></div>`};
  m.querySelector('[name=tp]').addEventListener('input',()=>m.dataset.tpTouched=1);m.addEventListener('input',calc);m.addEventListener('change',calc);calc()},
-newNd(){const emp=S.role==='emp';
- const facs=pid=>{const pag=S.sols.filter(s=>s.prov===pid&&s.estado==='pagada'&&s.fac),ex=S.nds.filter(n=>n.prov===pid);return pag.filter(s=>!ex.some(n=>n.fac===s.fac.num&&n.estado!=='solicitada'&&n.estado!=='rechazada'))};
- const optsFor=pid=>facs(pid).map(s=>`<option value="${esc(s.fac.num)}">Factura ${esc(s.fac.num)} · ${money(s.monto)} · pagada ${fd(s.pago.fecha)}</option>`).join('')+'<option value="__otra">Otra factura (escribir número)</option>';
- const pid0=emp?[...S.provs].sort((a,b)=>a.name.localeCompare(b.name))[0].id:S.prov,hold={};
- modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">Cargar nota de débito</h2><p class="full small mut" style="margin:0 0 14px">Elige la factura afectada. Si fue pagada por el portal, el monto esperado se calcula con las tasas BCV.</p>
- ${emp?`<label class="full">Proveedor<select name="prov">${[...S.provs].sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>`:''}
- <label>Factura afectada<select name="fsel">${optsFor(pid0)}</select></label><label>N.º de factura (si es otra)<input name="fotra" inputmode="numeric"></label>
+/* Nota de débito: solo de una factura que esté en el sistema (pagada por el portal o en el historial contable).
+   El monto NO lo escribe el proveedor: es el diferencial cambiario calculado con las tasas BCV registradas
+   (USD × tasa BCV del día de pago − USD × tasa BCV del día de emisión de la factura). */
+async newNd(){const emp=S.role==='emp';
+ if(!FH){try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('facturas_hist').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}FH=l}catch(e){FH=FH||null}}
+ const conND=pid=>new Set(S.nds.filter(n=>n.prov===pid&&n.estado!=='solicitada'&&n.estado!=='rechazada').map(n=>String(n.fac)));
+ const facs=pid=>{const ya=conND(pid),out=[];
+  for(const s of S.sols.filter(s=>s.prov===pid&&s.estado==='pagada'&&s.fac&&s.pago))if(!ya.has(String(s.fac.num)))out.push({k:'S:'+s.id,num:String(s.fac.num),usd:+s.monto,femi:s.fac.fecha||s.fecha,fpag:s.pago.fecha,tp:s.pago.tasa,src:'portal'});
+  for(const h of (FH||[]).filter(h=>h.prov_id===pid&&/factura/i.test(h.data.tipo||'')&&h.data.estado==='pagada'))if(!ya.has(String(h.data.num))&&!out.some(o=>o.num===String(h.data.num)))out.push({k:'H:'+h.id,num:String(h.data.num),usd:+h.data.monto,femi:h.data.fecha,fpag:'',tp:0,src:'hist'});
+  return out.sort((a,b)=>(b.femi||'').localeCompare(a.femi||''))};
+ const optsFor=pid=>{const l=facs(pid);return l.length?l.map(o=>`<option value="${esc(o.k)}">Factura ${esc(o.num)} · ${money(o.usd)} · emitida ${fd(o.femi)}${o.fpag?' · pagada '+fd(o.fpag):''}</option>`).join(''):'<option value="">No hay facturas pagadas en el sistema</option>'};
+ const provs=[...S.provs].sort((a,b)=>a.name.localeCompare(b.name)),pid0=emp?provs[0].id:S.prov,hold={};
+ modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">Cargar nota de débito</h2><p class="full small mut" style="margin:0 0 14px">La nota de débito solo se emite sobre una factura que esté en el sistema y ya pagada. Su monto es el diferencial cambiario: lo calcula el portal con las tasas BCV del día de emisión de la factura y del día de pago. Emite la nota exactamente por ese monto.</p>
+ ${emp?`<label class="full">Proveedor<select name="prov">${provs.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>`:''}
+ <label class="full">Factura afectada<select name="fsel" required>${optsFor(pid0)}</select></label>
+ <label>Fecha de pago de la factura<input type="date" name="fpag" max="${today()}"></label><div></div>
  <div class="full" id="ndcalc"></div>
  <label>N.º de nota de débito<input name="num" required inputmode="numeric"></label><label>N.º de control<input name="ctrl" required placeholder="00-000000"></label>
- <label>Fecha de emisión<input type="date" name="f" required value="${today()}"></label><label>Monto (Bs.)<input type="number" name="m" step="0.01" min="0.01" required></label>
+ <label>Fecha de emisión de la nota<input type="date" name="f" required value="${today()}"></label><label>Monto (Bs.) · diferencial cambiario<input type="number" name="m" step="0.01" readonly required></label>
  <label class="full">Nota de débito (PDF o imagen)<input type="file" name="arch" accept=".pdf,image/*" required></label>${aiSlot}<div class="full">${foot('Enviar nota de débito')}</div></form>`,f=>{
- const d=new FormData(f),pid=emp?d.get('prov'):S.prov,fac=d.get('fsel')==='__otra'?d.get('fotra').trim():d.get('fsel');if(!fac){toast('Indica la factura afectada');return}
- let n=S.nds.find(x=>x.prov===pid&&x.fac===fac&&(x.estado==='solicitada'||x.estado==='rechazada'));
- if(!n){const s=S.sols.find(x=>x.prov===pid&&x.fac&&x.fac.num===fac&&x.pago),te=s&&rateOn(s.fac.fecha);n=s?{id:'ND-'+fac,prov:pid,fac,usd:s.monto,femi:s.fac.fecha,te:te?te.v:0,fpag:s.pago.fecha,tp:s.pago.tasa,bs:te?Math.round(s.monto*(s.pago.tasa-te.v)*100)/100:+d.get('m')}:{id:'ND-'+fac+'-'+Date.now().toString(36),prov:pid,fac,usd:0,femi:'',te:0,fpag:d.get('f'),tp:0,bs:+d.get('m'),sinCalc:true};S.nds.push(n)}
- Object.assign(n,{num:d.get('num').trim(),ctrl:d.get('ctrl').trim(),fem:d.get('f'),montoEnv:+d.get('m'),arch:d.get('arch').name,archPath:UP.arch||'',estado:'enviada',motivo:'',ai:hold.ai||null,por:emp?'GNO':'proveedor'});close();render();toast('Nota de débito enviada a revisión')});
- const f=$('#modal form'),cur=()=>{const d=new FormData(f),pid=emp?d.get('prov'):S.prov,fac=d.get('fsel')==='__otra'?d.get('fotra').trim():d.get('fsel'),s=S.sols.find(x=>x.prov===pid&&x.fac&&x.fac.num===fac&&x.pago),te=s&&rateOn(s.fac.fecha);return{pid,fac,s,te}};
- const upd=()=>{const{s,te}=cur(),box=$('#ndcalc');f.querySelector('[name=fotra]').disabled=f.querySelector('[name=fsel]').value!=='__otra';
-  if(s&&te){const bsv=Math.round(s.monto*(s.pago.tasa-te.v)*100)/100;box.innerHTML=ndCalc({usd:s.monto,femi:s.fac.fecha,te:te.v,fpag:s.pago.fecha,tp:s.pago.tasa,bs:bsv});if(!f.dataset.mt)f.querySelector('[name=m]').value=bsv}else box.innerHTML='<div class="info">Factura no pagada por el portal: indica el monto de la nota y lo revisamos.</div>'};
- if(emp)f.querySelector('[name=prov]').addEventListener('change',ev=>{f.querySelector('[name=fsel]').innerHTML=optsFor(ev.target.value);upd()});
- f.querySelector('[name=m]').addEventListener('input',()=>f.dataset.mt=1);f.addEventListener('change',ev=>{if(ev.target.name!=='m')upd()});upd();
- aiWire(f,'nd',()=>{const d=new FormData(f),{pid,fac,s,te}=cur(),p=P(pid);return{'Emisor':p.name+(p.rif?' · RIF '+p.rif:''),'Número de nota de débito':d.get('num'),'Número de control':d.get('ctrl'),'Fecha de emisión':fd(d.get('f')),'Factura afectada':fac,'Monto escrito por el proveedor (Bs.)':nf(+d.get('m')),...(s&&te?{'Monto esperado (Bs.)':nf(Math.round(s.monto*(s.pago.tasa-te.v)*100)/100),'Concepto esperado':`Diferencial cambiario: ${money(s.monto)} entre tasa BCV ${nf(te.v,4)} (${fd(s.fac.fecha)}) y ${nf(s.pago.tasa,4)} (${fd(s.pago.fecha)})`}:{})}},hold)},
+ const c=calc();if(!c.ok){toast(c.msg);return}const d=new FormData(f),{pid,o}=c;
+ let n=S.nds.find(x=>x.prov===pid&&String(x.fac)===o.num&&(x.estado==='solicitada'||x.estado==='rechazada'));
+ if(!n){n={id:'ND-'+o.num,prov:pid,fac:o.num};if(S.nds.some(x=>x.id===n.id))n.id+='-'+Date.now().toString(36);S.nds.push(n)}
+ Object.assign(n,{usd:o.usd,femi:o.femi,te:c.te,fpag:c.fpag,tp:c.tp,bs:c.bs,num:d.get('num').trim(),ctrl:d.get('ctrl').trim(),fem:d.get('f'),montoEnv:c.bs,arch:d.get('arch').name,archPath:UP.arch||'',estado:'enviada',motivo:'',ai:hold.ai||null,por:emp?'GNO':'proveedor',sinCalc:false});close();render();toast('Nota de débito enviada a revisión')});
+ const f=$('#modal form'),btn=f.querySelector('button[type=submit]');
+ const calc=()=>{const d=new FormData(f),pid=emp?d.get('prov'):S.prov,o=facs(pid).find(x=>x.k===d.get('fsel'));if(!o)return{ok:false,msg:'Elige la factura afectada'};
+  const fpag=o.fpag||d.get('fpag');if(!fpag)return{ok:false,o,pid,msg:'Indica la fecha en que se pagó la factura'};
+  const re=rateOn(o.femi),rp=o.tp?{v:o.tp,d:fpag}:rateOn(fpag);
+  if(!re)return{ok:false,o,pid,msg:`No hay tasa BCV registrada para el ${fd(o.femi)}`};if(!rp)return{ok:false,o,pid,msg:`No hay tasa BCV registrada para el ${fd(fpag)}`};
+  const te=r4(re.v),tp=r4(rp.v),bsv=Math.round(o.usd*(tp-te)*100)/100;
+  if(!(bsv>0))return{ok:false,o,pid,te,tp,fpag,bs:bsv,msg:'La tasa BCV del pago no es mayor que la de emisión: no corresponde nota de débito'};
+  return{ok:true,o,pid,te,tp,fpag,bs:bsv}};
+ const upd=()=>{const c=calc(),box=$('#ndcalc'),fp=f.querySelector('[name=fpag]');
+  if(c.o){fp.readOnly=!!c.o.fpag;if(c.o.fpag)fp.value=c.o.fpag}
+  if(c.te&&c.tp)box.innerHTML=ndCalc({usd:c.o.usd,femi:c.o.femi,te:c.te,fpag:c.fpag,tp:c.tp,bs:c.bs})+(c.ok?'':`<div class="aibox bad">${esc(c.msg)}</div>`);
+  else box.innerHTML=`<div class="info">${esc(c.msg||'')}</div>`;
+  f.querySelector('[name=m]').value=c.ok?c.bs:'';btn.disabled=!c.ok};
+ if(emp)f.querySelector('[name=prov]').addEventListener('change',ev=>{f.querySelector('[name=fsel]').innerHTML=optsFor(ev.target.value);f.querySelector('[name=fpag]').value='';upd()});
+ f.addEventListener('change',ev=>{if(ev.target.name==='fsel')f.querySelector('[name=fpag]').value='';if(ev.target.name!=='m')upd()});f.querySelector('[name=fpag]').addEventListener('input',upd);upd();
+ aiWire(f,'nd',()=>{const d=new FormData(f),c=calc(),p=P(c.pid||S.prov);return{'Emisor':p.name+(p.rif?' · RIF '+p.rif:''),'Número de nota de débito':d.get('num'),'Número de control':d.get('ctrl'),'Fecha de emisión':fd(d.get('f')),'Factura afectada':c.o?c.o.num:'','Monto (Bs.)':nf(c.bs||0),...(c.ok?{'Monto esperado (Bs.)':nf(c.bs),'Concepto esperado':`Diferencial cambiario: ${money(c.o.usd)} entre tasa BCV ${nf(c.te,4)} (${fd(c.o.femi)}) y ${nf(c.tp,4)} (${fd(c.fpag)})`}:{})}},hold)},
 upNd(e){const n=S.nds.find(x=>x.id===e.dataset.id),emp=S.role==='emp',hold={};
  MP=n.prov; modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">${emp?'Cargar nota de débito corregida':'Nota de débito de la factura '+esc(n.fac)}</h2><div class="full">${ndCalc(n)}</div>
  <label>N.º de nota de débito<input name="num" required inputmode="numeric" value="${esc(emp?n.num:'')}"></label><label>N.º de control<input name="ctrl" required placeholder="00-000000"></label>
- <label>Fecha de emisión<input type="date" name="f" required value="${today()}"></label><label>Monto (Bs.)<input type="number" name="m" step="0.01" min="0.01" required value="${n.bs}"></label>
+ <label>Fecha de emisión<input type="date" name="f" required value="${today()}"></label><label>Monto (Bs.) · diferencial cambiario<input type="number" name="m" step="0.01" min="0.01" required value="${n.bs}" readonly></label>
  <label class="full">Nota de débito (PDF o imagen)<input type="file" name="arch" accept=".pdf,image/*" required></label>${aiSlot}<div class="full">${foot(emp?'Guardar nota corregida':'Enviar nota de débito')}</div></form>`,f=>{
  const d=new FormData(f);Object.assign(n,{num:d.get('num').trim(),ctrl:d.get('ctrl').trim(),fem:d.get('f'),montoEnv:+d.get('m'),arch:d.get('arch').name,archPath:UP.arch||'',estado:'enviada',motivo:'',ai:hold.ai||null,por:emp?'GNO':'proveedor'});close();render();toast(emp?'Nota corregida cargada; queda por revisar':'Nota de débito enviada')});
  const f=$('#modal form');aiWire(f,'nd',()=>{const d=new FormData(f);return{'Emisor':P(n.prov).name+(P(n.prov).rif?' · RIF '+P(n.prov).rif:''),'Número de nota de débito':d.get('num'),'Número de control':d.get('ctrl'),'Fecha de emisión':fd(d.get('f')),'Factura afectada':n.fac,'Monto esperado (Bs.)':nf(n.bs),'Monto escrito por el proveedor (Bs.)':nf(+d.get('m')),'Concepto esperado':`Diferencial cambiario: ${money(n.usd)} entre tasa BCV ${nf(n.te,4)} (${fd(n.femi)}) y ${nf(n.tp,4)} (${fd(n.fpag)})`}},hold)},
@@ -1147,7 +1173,7 @@ cfg(){const rateList0=0;modal(`<form class="form"><h2 class="full" style="margin
  <h3 class="full" style="margin:10px 0 6px">Tasas BCV</h3><label>Fecha<input type="date" name="rd" value="${today()}"></label><label>Tasa (4 decimales)<input type="number" name="rv" step="0.0001" min="0"></label><div class="full"><button type="button" class="btn" data-act="addRate">Guardar tasa del día</button><div id="ratelist" class="small" style="margin-top:8px">${rateList()}</div></div><div class="full">${foot('Guardar')}</div></form>`,f=>{Object.assign(S.cfg,Object.fromEntries(new FormData(f)));close();render();toast('Datos guardados')})},
 viewEval(e){const p=P(e.dataset.id),ev=last(p);
  modal(`<div class="mut small">${esc(p.id)} · ${claseTag(p.clase)} ${statTag(p.status)}</div><h2 style="margin:6px 0 14px">${esc(p.name)}</h2>
- ${ev?evalDetail(p,ev,true):'<p class="mut">Este proveedor no tiene evaluaciones registradas.</p>'}<div style="margin-top:16px">${cobPanel(p,true)}</div><div style="margin-top:16px">${guardiasPanel(p)}</div>
+ ${ev?evalDetail(p,ev,true):'<p class="mut">Este proveedor no tiene evaluaciones registradas.</p>'}${isRU(p)?'':`<div style="margin-top:16px">${cobPanel(p,true)}</div>`}<div style="margin-top:16px">${guardiasPanel(p)}</div>
  <div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button><button type="button" class="btn pri" data-act="evaluar" data-id="${esc(p.id)}">Registrar nueva evaluación</button></div>`,null,true)},
 evaluar(e){const p=P(e.dataset.id),pv=last(p),val=a=>{const x=pv&&pv.areas.find(y=>y.a===a);return x?num(x.n):''};
  modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">Nueva evaluación</h2><p class="full small mut" style="margin:0 0 14px">${esc(p.name)} · notas de 1 a 5</p>
