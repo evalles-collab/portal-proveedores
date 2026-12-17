@@ -215,6 +215,7 @@ function render(){if(!ME)return;
  if(S.role==='emp'&&S.tab==='val'&&$('#valframe')&&VALPATH){save();return}
  $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]||PVRU[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
  if(S.tab==='fac')setTimeout(histFac,0);
+ if(S.tab==='rel'||S.tab==='fac')setTimeout(facDrive,0);
  if(S.tab==='med')setTimeout(medView,0);
 }
 
@@ -369,6 +370,43 @@ function pintaHist(){const box=$('#fhist');if(!box)return;const emp=S.role==='em
 document.addEventListener('input',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-fh="q"]')){S.fhf={...(S.fhf||{}),q:t.value};const pos=t.selectionStart;pintaHist();const n=$('[data-fh="q"]');if(n){n.focus();n.setSelectionRange(pos,pos)}}});
 document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('select[data-fh]')){S.fhf={...(S.fhf||{}),[t.dataset.fh]:t.value};pintaHist()}
  else if(t.matches&&t.matches('[data-fhimp]')&&t.files&&t.files[0]){const f=t.files[0];t.value='';fhImportar(f)}});
+
+/* ---------- Archivos guardados a mano en el Drive «FACTURAS.» (tabla archivos_drive) ----------
+   El Apps Script lee la carpeta cada hora (función drivefacturas). Lo que copió el propio portal no se repite.
+   Relaciones en la pestaña Relaciones; facturas, notas y otros en Facturas. El equipo abre el archivo en el Drive
+   y asigna el proveedor a las carpetas que no se reconocieron; el proveedor ve solo lo suyo (RLS). */
+let DRV=null,DRVSYNC=null;
+const drvNorm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+const drvEsRel=x=>/^Relaci/.test(x.data.clase);
+async function facDrive(){const v=$('#view');if(!v||!['rel','fac'].includes(S.tab))return;let box=$('#fdrive');if(!box){box=document.createElement('div');box.id='fdrive';box.className='panel';box.style.marginTop='18px';const h=$('#fhist');h?v.insertBefore(box,h):v.appendChild(box)}
+ if(!DRV){box.innerHTML='<p class="mut small">Cargando archivos del Drive…</p>';try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('archivos_drive').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}DRV=l;
+  if(S.role==='emp'){const {data}=await SB.from('catalogo').select('data').eq('id','facsync').maybeSingle();DRVSYNC=data&&data.data||null}}catch(e){box.innerHTML='<p class="mut small">No se pudieron leer los archivos del Drive ('+esc(e.message||e)+').</p>';return}}
+ pintaDrv()}
+function pintaDrv(){const box=$('#fdrive');if(!box||!DRV)return;const emp=S.role==='emp',rel=S.tab==='rel',f=S.dvf||{};
+ const base=DRV.filter(x=>rel?drvEsRel(x):!drvEsRel(x)).filter(x=>emp||x.prov_id===S.prov);
+ if(!emp&&!base.length){box.remove();return}
+ const sems=[...new Set(base.map(x=>x.data.semana).filter(Boolean))].sort((a,b)=>(+(b.match(/\d+/)||[0])[0])-(+(a.match(/\d+/)||[0])[0]));
+ const l=base.filter(x=>(!f.s||x.data.semana===f.s)&&(!f.p||(f.p==='-'?!x.prov_id:x.prov_id===f.p))&&(!f.c||x.data.clase===f.c)&&(!f.q||drvNorm(x.data.nombre+' '+x.data.carpeta+' '+(x.prov_id?P(x.prov_id)?.name:'')).includes(drvNorm(f.q)))).sort((a,b)=>String(b.data.creado).localeCompare(String(a.data.creado)));
+ const provs=emp?[...new Set(base.map(x=>x.prov_id).filter(Boolean))].map(id=>[id,(P(id)||{name:id}).name]).sort((a,b)=>a[1].localeCompare(b[1],'es')):[];
+ const sinP=emp?[...new Map(DRV.filter(x=>!x.prov_id).map(x=>[x.data.prov_nombre,x.data.carpeta])).entries()]:[];
+ const clases=[...new Set(base.map(x=>x.data.clase))];
+ const titulo=rel?'Relaciones guardadas en el Drive':'Facturas y notas guardadas en el Drive';
+ box.innerHTML=`<div class="head" style="margin-bottom:8px"><div><h3 style="margin:0">${titulo}</h3><p class="mut small" style="margin:4px 0 0">${emp?`Archivos que están en la carpeta FACTURAS del Drive y no se cargaron por el portal (se guardaron a mano). Se actualiza cada hora${DRVSYNC?` · última lectura: ${fd(DRVSYNC.fecha)} ${String(DRVSYNC.fecha).slice(11,16)} UTC`:''}.`:`${rel?'Relaciones':'Facturas'} que enviaste por otra vía y Nueve Once guardó en su archivo. No tienes que volver a cargarlas.`}</p></div></div>
+ ${emp&&sinP.length?`<div class="aibox warn" style="margin-bottom:10px"><b>${sinP.length} carpeta(s) del Drive sin proveedor reconocido.</b> Elige a qué proveedor corresponde cada una:<div style="margin-top:6px">${sinP.map(([k,c])=>`<div class="btns" style="margin:4px 0;align-items:center"><span class="small" style="min-width:260px">${esc(c)}</span><select data-dvasig="${esc(k)}"><option value="">Elegir proveedor…</option>${[...S.provs].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div>`).join('')}</div></div>`:''}
+ <div class="btns" style="flex-wrap:wrap;margin-bottom:8px"><input type="search" data-dv="q" value="${esc(f.q||'')}" placeholder="Buscar archivo${emp?' o proveedor':''}…" style="min-width:200px">
+ <select data-dv="s"><option value="">Todas las semanas</option>${sems.map(x=>`<option ${f.s===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
+ ${clases.length>1?`<select data-dv="c"><option value="">Todos los tipos</option>${clases.map(x=>`<option ${f.c===x?'selected':''}>${esc(x)}</option>`).join('')}</select>`:''}
+ ${emp?`<select data-dv="p"><option value="">Todos los proveedores (${provs.length})</option>${sinP.length?`<option value="-" ${f.p==='-'?'selected':''}>Sin proveedor</option>`:''}${provs.map(([k,n])=>`<option value="${esc(k)}" ${f.p===k?'selected':''}>${esc(n)}</option>`).join('')}</select>`:''}</div>
+ <div class="small mut" style="margin-bottom:4px">${l.length} archivo(s)${l.length>300?' · se muestran los primeros 300':''}</div>
+ <div style="overflow:auto;max-height:520px"><table><thead><tr>${emp?'<th>Proveedor</th>':''}<th>Tipo</th><th>Archivo</th><th>Semana</th><th>Guardado</th>${emp?'<th>Carpeta en el Drive</th>':''}</tr></thead><tbody>
+ ${l.slice(0,300).map(x=>`<tr>${emp?`<td>${x.prov_id?esc((P(x.prov_id)||{name:x.prov_id}).name):'<span class="p-bad small">Sin proveedor</span>'}</td>`:''}<td>${esc(x.data.clase)}</td><td>${emp?`<a href="https://drive.google.com/file/d/${encodeURIComponent(x.id)}/view" target="_blank" rel="noopener">${esc(x.data.nombre)}</a>`:esc(x.data.nombre)}</td><td class="small">${esc(x.data.semana||x.data.mes)}</td><td>${fd(x.data.creado)}</td>${emp?`<td class="small mut">${esc(x.data.carpeta)}</td>`:''}</tr>`).join('')||`<tr><td colspan="${emp?6:4}" class="mut">No hay archivos con estos filtros.</td></tr>`}</tbody></table></div>`}
+async function drvAsignar(k,pid){if(!pid)return;const ids=DRV.filter(x=>!x.prov_id&&x.data.prov_nombre===k).map(x=>x.id);
+ try{const {data:c}=await SB.from('catalogo').select('data').eq('id','facalias').maybeSingle();const m={...((c&&c.data)||{}),[drvNorm(k)]:pid};
+  let {error}=await SB.from('catalogo').upsert([{id:'facalias',data:m}]);if(error)throw error;
+  for(let i=0;i<ids.length;i+=200){({error}=await SB.from('archivos_drive').update({prov_id:pid}).in('id',ids.slice(i,i+200)));if(error)throw error}
+  DRV.forEach(x=>{if(ids.includes(x.id))x.prov_id=pid});toast(`Carpeta «${k}» asignada a ${P(pid).name}`);pintaDrv()}catch(e){toast('No se pudo asignar: '+(e.message||e))}}
+document.addEventListener('input',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-dv="q"]')){S.dvf={...(S.dvf||{}),q:t.value};const pos=t.selectionStart;pintaDrv();const n=$('[data-dv="q"]');if(n){n.focus();n.setSelectionRange(pos,pos)}}});
+document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('select[data-dv]')){S.dvf={...(S.dvf||{}),[t.dataset.dv]:t.value};pintaDrv()}else if(t.matches&&t.matches('select[data-dvasig]'))drvAsignar(t.dataset.dvasig,t.value)});
 async function fhImportar(file){const say=h=>{const msg=$('#fhmsg');if(msg)msg.innerHTML=`<div class="aibox" style="margin:6px 0">${h}</div>`};
  try{say('Leyendo '+esc(file.name)+'… (puede tardar un poco)');await loadXLSX();const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
   const ws=wb.Sheets['Sheet1']||wb.Sheets[wb.SheetNames[0]];const rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null});
@@ -536,7 +574,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612161420';
+const VALV='202612171120';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
