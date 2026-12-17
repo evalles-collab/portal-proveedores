@@ -549,18 +549,33 @@ function valRelsHTML(){const l=relsConArchivo();if(!l.length)return '<h3>Relacio
  <p class="small mut" style="margin:6px 0 8px">Marca las relaciones de la semana y pulsa «Pasar al validador»: se agregan como si las hubieras subido en el paso 2. Carga antes el maestro del mes en el paso 1.</p>
  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:4px 16px">${del.map(r=>`<label class="chk"><input type="checkbox" data-vrel value="${esc(r.id)}" ${(S.valSel||[]).includes(r.id)?'checked':''}><span>${esc(P(r.prov).name)} <span class="mut small">· ${esc((RST[r.estado]||[r.estado])[0])}${r.corrPath?' · con corregida':''}</span></span></label>`).join('')}</div>
  <div id="valmsg" aria-live="polite"></div>`}
-async function pasarAlValidador(ids){const fr=$('#valframe'),msg=$('#valmsg');
+/* Relaciones guardadas a mano en el Drive FACTURAS (copiadas al portal por el script cada hora) -> validador. */
+async function valDrvCargar(){const b=$('#valdrv');if(!b)return;if(!DRV){b.innerHTML='<p class="mut small">Cargando relaciones del Drive…</p>';try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('archivos_drive').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}DRV=l}catch(e){b.innerHTML='<p class="mut small">No se pudieron leer las relaciones del Drive ('+esc(e.message||e)+').</p>';return}}b.innerHTML=valDrvHTML()}
+const semNum=x=>+((String(x||'').match(/SEMANA\s*(\d+)/i)||[])[1]||0);
+function valDrvHTML(){if(!DRV)return '<p class="mut small">Cargando relaciones del Drive…</p>';
+ const l=DRV.filter(x=>/^Relaci/.test(x.data.clase)&&!x.data.portal);if(!l.length)return '<h3>Relaciones guardadas en el Drive</h3><p class="mut small">No hay relaciones guardadas a mano en la carpeta FACTURAS.</p>';
+ const sems=[...new Set(l.map(x=>x.data.semana||x.data.mes))].sort((a,b)=>semNum(b)-semNum(a)||String(b).localeCompare(String(a))),sem=S.vdsem&&sems.includes(S.vdsem)?S.vdsem:sems[0];
+ const del=l.filter(x=>(x.data.semana||x.data.mes)===sem).sort((a,b)=>String(a.prov_id?P(a.prov_id).name:a.data.prov_nombre).localeCompare(String(b.prov_id?P(b.prov_id).name:b.data.prov_nombre),'es')||String(a.data.nombre).localeCompare(String(b.data.nombre))),listos=del.filter(x=>x.data.path).length;
+ return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><h3 style="margin:0">Relaciones guardadas en el Drive</h3>
+ <div class="btns"><select data-vdsem aria-label="Semana del Drive">${sems.map(x=>`<option ${x===sem?'selected':''}>${esc(x)}</option>`).join('')}</select><button class="btn" data-act="valDrvTodas">Marcar todas</button><button class="btn pri" data-act="valDrvPasar">Pasar al validador</button></div></div>
+ <p class="small mut" style="margin:6px 0 8px">Relaciones que el equipo guardó a mano en la carpeta FACTURAS (no llegaron por el portal). ${listos<del.length?`<b>${del.length-listos} todavía se están copiando</b> (el script lo hace cada hora, las más nuevas primero).`:'Marca las que quieras y pulsa «Pasar al validador».'}</p>
+ <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:4px 16px">${del.map(x=>`<label class="chk"><input type="checkbox" data-vdrel value="${esc(x.id)}" ${x.data.path?'':'disabled'} ${(S.valDrvSel||[]).includes(x.id)?'checked':''}><span>${esc(x.prov_id?P(x.prov_id).name:x.data.prov_nombre)} <span class="mut small">· ${esc(x.data.nombre)}${x.data.path?'':' · copiando…'}</span></span></label>`).join('')}</div>
+ <div id="valdrvmsg" aria-live="polite"></div>`}
+async function pasarAlValidador(ids,drv){const fr=$('#valframe'),msg=$(drv?'#valdrvmsg':'#valmsg');
  if(!fr||!fr.contentDocument){toast('Primero carga la herramienta del validador');return}
  const inp=fr.contentDocument.getElementById('rel-input');if(!inp){toast('El validador no tiene lista la carga de relaciones; recarga la pestaña');return}
- const rels=ids.map(id=>S.rels.find(r=>r.id===id)).filter(r=>r&&r.archPath);if(!rels.length){toast('Marca al menos una relación');return}
+ // Relaciones del portal (ids de S.rels) o, con drv, relaciones guardadas a mano en el Drive (ids de archivos_drive ya copiadas al portal).
+ const rels=drv?ids.map(id=>(DRV||[]).find(x=>x.id===id)).filter(x=>x&&x.data.path).map(x=>({path:x.data.path,arch:x.data.nombre,nom:x.prov_id?P(x.prov_id).name:x.data.prov_nombre,sem:x.data.semana||x.data.mes,id:null}))
+  :ids.map(id=>S.rels.find(r=>r.id===id)).filter(r=>r&&r.archPath).map(r=>({path:r.archPath,arch:r.arch,nom:P(r.prov).name,sem:r.sem,id:r.id}));
+ if(!rels.length){toast('Marca al menos una relación');return}
  const dt=new DataTransfer(),fallas=[];
- for(const [i,r] of rels.entries()){if(msg)msg.innerHTML=`<div class="aibox">Descargando ${i+1} de ${rels.length}: ${esc(P(r.prov).name)}…</div>`;
-  try{const {data,error}=await SB.storage.from('documentos').download(r.archPath);if(error||!data)throw error||new Error('sin archivo');
-   const ext=(r.arch||'').match(/\.[a-z0-9]+$/i)?.[0]||'.xlsx';const fn=`${P(r.prov).name} - ${r.sem}${ext}`.replace(/[\\/:*?"<>|]/g,' ');(S.valMap=S.valMap||{})[fn]=r.id;dt.items.add(new File([data],fn,{type:data.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))}
-  catch(e){fallas.push(P(r.prov).name)}}
+ for(const [i,r] of rels.entries()){if(msg)msg.innerHTML=`<div class="aibox">Descargando ${i+1} de ${rels.length}: ${esc(r.nom)}…</div>`;
+  try{const {data,error}=await SB.storage.from('documentos').download(r.path);if(error||!data)throw error||new Error('sin archivo');
+   const ext=(r.arch||'').match(/\.[a-z0-9]+$/i)?.[0]||'.xlsx';let fn=`${r.nom} - ${r.sem}${ext}`.replace(/[\\/:*?"<>|]/g,' ');if([...dt.files].some(f=>f.name===fn))fn=fn.replace(ext,` (${i+1})${ext}`);if(r.id)(S.valMap=S.valMap||{})[fn]=r.id;dt.items.add(new File([data],fn,{type:data.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))}
+  catch(e){fallas.push(r.nom)}}
  const n=dt.files.length;if(n){inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}))}
  if(msg)msg.innerHTML=`<div class="aibox ${fallas.length?'warn':'ok'}">Pasadas al validador: ${n}.${fallas.length?' No se pudieron descargar: '+esc(fallas.join(', '))+'.':''} Revisa el paso 2 de la herramienta.</div>`;
- S.valSel=[];fr.scrollIntoView({behavior:'smooth',block:'start'})}
+ if(drv)S.valDrvSel=[];else S.valSel=[];fr.scrollIntoView({behavior:'smooth',block:'start'})}
 /* El validador es parte del portal: public/validador.html es la herramienta del equipo SIN el baremo de tarifas.
    El baremo vive en la tabla privada `privado` (id 'baremo', formato compacto; solo equipo interno) y se inserta al abrir.
    El maestro del mes se guarda en documentos/gno/maestro/… (meta en privado id 'maestro') y se carga solo en el paso 1. */
@@ -575,19 +590,20 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612171155';
+const VALV='202612171225';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
  try{const {data,error}=await SB.storage.from('documentos').download(m.path);if(error||!data)throw error||new Error('sin archivo');const dt=new DataTransfer();dt.items.add(new File([data],m.nombre,{type:data.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}))}
  catch(e){toast('No se pudo cargar el maestro en el validador: '+(e.message||e))}}
 const EVPAG={med(){return medHead()+'<div id="medbox"><p class="mut">Cargando…</p></div>'},
-val(){setTimeout(()=>{cargarValidador();valPendCont();valCuentaAp()},0);
+val(){setTimeout(()=>{cargarValidador();valPendCont();valCuentaAp();valDrvCargar()},0);
  return `<div class="head"><div><h2>Validador de relaciones</h2><p class="mut small" style="margin:6px 0 0">Cruza las relaciones de servicio con el maestro del mes, el baremo de tarifas (vigente al ${fd('2026-09-15')}) y el despacho (Data SIGNO). Solo la ve el equipo interno.</p></div>
  <div class="btns"><button class="btn pri" data-act="valFull">⛶ Pantalla completa</button><button class="btn" data-act="valWin">Abrir en ventana aparte</button></div></div>
  <div id="valmae" class="panel" style="margin-bottom:14px">${valMaeHTML()}</div>
  <div id="valcasos" class="panel" style="margin-bottom:14px">${valCasosHTML()}</div>
  <div id="valrels" class="panel" style="margin-bottom:14px">${valRelsHTML()}</div>
+ <div id="valdrv" class="panel" style="margin-bottom:14px">${valDrvHTML()}</div>
  <div id="valbox"></div>`},
 pag(){const q=(S.pq||'').toLowerCase(),l=[...S.pags].filter(g=>!q||P(g.prov).name.toLowerCase().includes(q)||(g.ref||'').toLowerCase().includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha)||P(a.prov).name.localeCompare(P(b.prov).name)),porPagar=S.sols.filter(s=>s.estado==='validada');
  const fechas=[...new Set(l.map(g=>g.fecha))];
@@ -884,6 +900,8 @@ valVerAp(){valVerAprobados()},
 valVerPend(){valVerPendientes()},
 valTodas(){const cb=[...document.querySelectorAll('[data-vrel]')],all=cb.every(c=>c.checked);cb.forEach(c=>c.checked=!all);S.valSel=cb.filter(c=>c.checked).map(c=>c.value)},
 valPasar(){pasarAlValidador([...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value))},
+valDrvTodas(){const cb=[...document.querySelectorAll('[data-vdrel]:not(:disabled)')],all=cb.every(c=>c.checked);cb.forEach(c=>c.checked=!all);S.valDrvSel=cb.filter(c=>c.checked).map(c=>c.value)},
+valDrvPasar(){pasarAlValidador([...document.querySelectorAll('[data-vdrel]:checked')].map(c=>c.value),true)},
 valRel(e){S.valPend=[e.dataset.id];S.tab='val';const fr=$('#valframe');if(fr&&VALPATH){pasarAlValidador(S.valPend);S.valPend=null;return}render()},
 valFull(){const b=$('#valbox');if(!b)return;const on=!b.classList.contains('vfull');b.classList.toggle('vfull',on);document.body.style.overflow=on?'hidden':'';
  let x=$('#valfullx');if(on&&!x){x=document.createElement('button');x.id='valfullx';x.className='btn pri';x.textContent='✕ Salir de pantalla completa';x.dataset.act='valFull';b.prepend(x)}else if(!on&&x)x.remove()},
@@ -1274,7 +1292,7 @@ document.addEventListener('submit',async ev=>{ev.preventDefault();if(!onSubmit)r
  const btn=f.querySelector('button[type=submit]');UP={};if([...f.querySelectorAll('input[type=file]')].some(i=>fileOK(i.files[0]))){if(btn){btn.disabled=true;btn.dataset.t=btn.textContent;btn.textContent='Subiendo archivo…'}try{UP=await uploadFiles(f)}catch(e){toast('No se pudo subir el archivo: '+(e.message||e));if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}return}if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}}
  cb(f)});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape')close()});
-document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-vsem]')){S.vsem=t.value;S.valSel=[];const v=$('#valrels');if(v){v.innerHTML=valRelsHTML();valPendCont()}}else if(t.matches&&t.matches('[data-vrel]'))S.valSel=[...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value)});
+document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-vdsem]')){S.vdsem=t.value;S.valDrvSel=[];const v=$('#valdrv');if(v)v.innerHTML=valDrvHTML();return}if(t.matches&&t.matches('[data-vdrel]')){S.valDrvSel=[...document.querySelectorAll('[data-vdrel]:checked')].map(c=>c.value);return}if(t.matches&&t.matches('[data-vsem]')){S.vsem=t.value;S.valSel=[];const v=$('#valrels');if(v){v.innerHTML=valRelsHTML();valPendCont()}}else if(t.matches&&t.matches('[data-vrel]'))S.valSel=[...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value)});
 document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matches('[data-provflag]')&&S.role==='emp'){const p=S.provs.find(x=>x.id===t.dataset.id);if(!p)return;p[t.dataset.provflag]=t.checked;render();A.viewExp({dataset:{id:p.id}});toast('Expediente actualizado');return}if(t.matches&&t.matches('[data-valimp]')&&t.files&&t.files.length){const fs=[...t.files];t.value='';valImportar(fs)}});
 document.addEventListener('change',async ev=>{const t=ev.target;if(!t.matches||!t.matches('[data-valmae]'))return;const f=t.files&&t.files[0];if(!f)return;
  try{toast('Subiendo el maestro…');const path=`gno/maestro/${Date.now()}-${f.name.replace(/[^\w.\- ]+/g,'_')}`;const {error}=await SB.storage.from('documentos').upload(path,f);if(error)throw error;
