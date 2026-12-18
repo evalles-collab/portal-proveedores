@@ -196,7 +196,7 @@ const fileOK=f=>f&&f.size>0;
 
 const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
- emp:[['res','Bandeja'],['prv','Proveedores'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
+ emp:[['res','Bandeja'],['prv','Proveedores'],['cob','Zonas de cobertura'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
 const medAplica=id=>!!(DATA.medsync&&(DATA.medsync.provs||[]).includes(id));
 const conMed=(l,despues)=>{const i=l.findIndex(t=>t[0]===despues);return [...l.slice(0,i+1),['med',S.role==='emp'?'Medicamentos AMD':'Medicamentos'],...l.slice(i+1)]};
 const tabsMulti=()=>{const l=[...TABS.prov],i=l.findIndex(t=>t[0]==='rel');l.splice(i+1,0,['cas','Casos']);return l};
@@ -612,7 +612,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612181100';
+const VALV='202612181130';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -634,6 +634,29 @@ pag(){const q=(S.pq||'').toLowerCase(),l=[...S.pags].filter(g=>!q||P(g.prov).nam
  <div class="panel"><h3>Notas de débito por emitir</h3><p style="margin:10px 0 0"><b style="font-size:26px">${S.nds.filter(n=>n.estado==='solicitada').length}</b> · ${bs(S.nds.filter(n=>n.estado==='solicitada').reduce((t,n)=>t+n.bs,0))}</p></div></div>
  <div class="filters" style="margin-top:16px"><input data-in="pq" placeholder="Buscar proveedor o referencia" value="${esc(S.pq||'')}" aria-label="Buscar pagos"></div>
  ${l.length?fechas.map(f=>{const del=l.filter(g=>g.fecha===f);return `<h3 style="margin:18px 0 8px">${fd(f)} · ${del.length} pago${del.length>1?'s':''} · ${bs(del.reduce((t,g)=>t+g.bs,0))}</h3><div class="cards">${del.map(g=>pagoCard(g,true)).join('')}</div>`}).join(''):'<div class="empty">No hay pagos registrados.</div>'}`}};
+/* ---------- Zonas de cobertura: vista del equipo interno (solo consulta) ----------
+   Todos los proveedores APH y MULTIPLE (la Red de urgencias no lleva zonas de cobertura). Los datos vienen de la
+   hoja de cobertura de cada proveedor (sincronizada cada hora); aquí no se edita nada. */
+const cobZ=p=>(p.cob||[]).flatMap(x=>Object.entries(x.z||{}).flatMap(([m,l])=>l.map(r=>({estado:x.estado,mun:m,par:r[0]||'',t:r[1],amb:r[2]}))));
+const cobSt=p=>{const{t,c}=cobTot(p);return !t?'sin':!c?'vacia':c>=t?'completa':'parcial'};
+const COBST={sin:['No llenó la hoja','p-bad'],vacia:['Hoja vacía','p-bad'],parcial:['Incompleta','p-warn'],completa:['Completa','p-ok']};
+const cobProvs=()=>S.provs.filter(p=>!isRU(p)).sort((a,b)=>a.name.localeCompare(b.name,'es'));
+function cobRows(){const q=valN(S.zq),fe=S.ze||'',fs=S.zf||'';
+ const l=cobProvs().filter(p=>(!q||valN(p.name+' '+(p.estado||'')).includes(q))&&(!fe||(p.cob||[]).some(x=>x.estado===fe))&&(!fs||cobSt(p)===fs));
+ if(!l.length)return '<tr><td colspan="6" class="mut">No hay proveedores con ese filtro.</td></tr>';
+ return l.map(p=>{const{t,c}=cobTot(p),pct=t?Math.round(c/t*100):0,z=cobZ(p).filter(r=>!fe||r.estado===fe),st=COBST[cobSt(p)],n24=z.filter(r=>r.t==='24').length,amb=z.filter(r=>r.amb==='S').length;
+  return `<tr><td data-l="Proveedor"><b>${esc(p.name)}</b><div class="mut small">${esc(p.id)} · ${esc(catTxt(p))}</div></td>
+  <td data-l="Estados">${(p.cob||[]).length?(p.cob||[]).map(x=>`<div class="small">${esc(x.estado)} · ${x.completadas}/${x.parroquias}</div>`).join(''):'<span class="mut small">—</span>'}</td>
+  <td data-l="Avance">${t?`<b>${c} de ${t}</b> (${pct} %)<div class="prog" style="margin-top:4px"><i style="width:${pct}%"></i></div>`:'<span class="mut small">—</span>'} ${pill(st[0],st[1])}</td>
+  <td data-l="Con cobertura">${z.length?`${z.length} parroquia(s)<div class="mut small">24 h: ${n24} · con ambulancia: ${amb}</div>`:'<span class="mut small">—</span>'}</td>
+  <td data-l="Nota">${cobScore(p)} de 5</td>
+  <td>${(p.cob||[]).length?`<button class="btn" data-act="verCob" data-id="${esc(p.id)}">Ver detalle</button>`:''}</td></tr>`}).join('')}
+function cobPorEstado(){const by={};cobProvs().forEach(p=>(p.cob||[]).forEach(x=>{const e=by[x.estado]=by[x.estado]||{tot:0,par:new Set(),provs:new Set(),p24:new Set()};e.tot=Math.max(e.tot,x.parroquias||0);
+  Object.entries(x.z||{}).forEach(([m,l])=>l.forEach(r=>{if(!r[0])return;const k=m+'|'+r[0];e.par.add(k);e.provs.add(p.id);if(r[1]==='24')e.p24.add(k)}))}));
+ const l=Object.entries(by).sort((a,b)=>a[0].localeCompare(b[0],'es'));if(!l.length)return '<p class="mut">Todavía no hay hojas de cobertura sincronizadas.</p>';
+ return `<div class="scroll"><table class="stack"><thead><tr><th>Estado</th><th>Proveedores con cobertura</th><th>Parroquias cubiertas</th><th>Cubiertas 24 h</th></tr></thead><tbody>${l.map(([k,e])=>{const pct=e.tot?Math.round(e.par.size/e.tot*100):0;
+  return `<tr><td data-l="Estado"><b>${esc(k)}</b></td><td data-l="Proveedores">${e.provs.size}</td><td data-l="Parroquias cubiertas">${e.par.size}${e.tot?` de ${e.tot} (${pct} %)<div class="prog" style="margin-top:4px"><i style="width:${Math.min(pct,100)}%"></i></div>`:''}</td><td data-l="24 h">${e.p24.size}</td></tr>`}).join('')}</tbody></table></div>
+ <p class="small mut" style="margin:8px 0 0">Parroquias cubiertas: las marcadas con cobertura por al menos un proveedor.</p>`}
 const EVRU={
 cas(){const f=S.kf||'pend',l=S.cas.filter(c=>f==='todos'||(f==='pend'?['recibido','revision'].includes(c.estado):c.estado===f)).sort((a,b)=>(b.fcarga||'').localeCompare(a.fcarga||''));
  const F=[['pend','Por revisar'],['abierto','En curso (coordinación)'],['devuelto','Devueltos'],['aprobado','Aprobados'],['no_aprobado','No aprobados'],['todos','Todos']];
@@ -784,6 +807,14 @@ inc(){const l=incList(S.incs),t=today();
  ${l.length?`<div class="scroll"><table class="stack"><thead><tr><th>N.º</th><th>Proveedor</th><th>Asunto</th><th>Prioridad</th><th>Responsable</th><th class="num">Días</th><th>Estado</th><th></th></tr></thead><tbody>
  ${l.map(x=>`<tr><td><b>${esc(x.id)}</b><div class="mut small">${x.origen==='prov'?'Del proveedor':'Interna'}${ejTag(x)}</div></td><td>${provCell(x.prov)}</td><td>${esc(x.asunto)}<div class="mut small">${esc(x.cat)}${x.ref?' · '+esc(x.ref):''}</div></td><td>${prio(x.prio)}</td><td class="small">${esc(x.resp)}</td><td class="num">${days(x.fecha,x.cierre||t)}</td><td>${pill(...IST[x.estado])}</td><td><button class="btn" data-act="viewInc" data-id="${esc(x.id)}">Abrir</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">No hay incidencias en este filtro.</div>`}`}
 };
+EV.cob=function(){const l=cobProvs(),n=k=>l.filter(p=>cobSt(p)===k).length,est=[...new Set(l.flatMap(p=>(p.cob||[]).map(x=>x.estado)))].sort((a,b)=>a.localeCompare(b,'es'));
+ return `<div class="head"><div><h2>Zonas de cobertura</h2><p class="mut small" style="margin:6px 0 0">Cobertura declarada por cada proveedor APH y Múltiple en su hoja por estado. Solo consulta: los proveedores la editan en su hoja de Google. ${cobFecha()}</p>
+ <p class="small" style="margin:6px 0 0">${l.length} proveedores · ${pill(n('completa')+' completas','p-ok')} ${pill(n('parcial')+' incompletas','p-warn')} ${pill((n('sin')+n('vacia'))+' sin llenar','p-bad')}</p></div></div>
+ <div class="tools"><input type="search" data-in="zq" placeholder="Buscar proveedor" value="${esc(S.zq||'')}" aria-label="Buscar proveedor">
+ <select data-in="ze" aria-label="Filtrar por estado"><option value="">Todos los estados</option>${est.map(e=>`<option ${S.ze===e?'selected':''}>${esc(e)}</option>`).join('')}</select>
+ <select data-in="zf" aria-label="Filtrar por avance"><option value="">Todo avance</option>${Object.entries(COBST).map(([k,v])=>`<option value="${k}" ${S.zf===k?'selected':''}>${v[0]}</option>`).join('')}</select></div>
+ <div class="scroll"><table class="stack"><thead><tr><th>Proveedor</th><th>Estados (llenadas/total)</th><th>Avance</th><th>Con cobertura</th><th>Nota en evaluación</th><th></th></tr></thead><tbody id="cobBody">${cobRows()}</tbody></table></div>
+ <div class="panel" style="margin-top:28px"><h3>Cobertura de la red por estado</h3><div style="margin-top:10px">${cobPorEstado()}</div></div>`};
 
 let USERS=[];
 async function loadUsers(){const b=$('#accBody');if(b)b.innerHTML='<tr><td colspan="4" class="mut">Cargando accesos…</td></tr>';try{USERS=await fn('usuarios',{accion:'listar'});renderUsers()}catch(e){if(b)b.innerHTML=`<tr><td colspan="4"><div class="why">${esc(e.message)}</div></td></tr>`}}
@@ -1321,7 +1352,7 @@ document.addEventListener('change',async ev=>{const t=ev.target;if(!t.matches||!
   const m={path,nombre:f.name,fecha:today(),por:(SESSION&&SESSION.user&&SESSION.user.email)||''};const {error:e2}=await SB.from('privado').upsert({id:'maestro',data:m});if(e2)throw e2;
   S.valMaestro=m;const mm=$('#valmae');if(mm)mm.innerHTML=valMaeHTML();
   const fr=$('#valframe');if(fr){fr.remove();cargarValidador()}toast('Maestro del mes guardado y cargado en el validador')}catch(e){toast('No se pudo subir el maestro: '+(e.message||e))}finally{t.value=''}});
-document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;if(k==='pq'){const pos=ev.target.selectionStart;render();const i=document.querySelector('[data-in=pq]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}return}const b=$('#provBody');if(b)b.innerHTML=provRows();if($('#accBody'))renderUsers()});
+document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;if(k==='pq'){const pos=ev.target.selectionStart;render();const i=document.querySelector('[data-in=pq]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}return}const b=$('#provBody');if(b)b.innerHTML=provRows();const cb=$('#cobBody');if(cb)cb.innerHTML=cobRows();if($('#accBody'))renderUsers()});
 $('#provSel').addEventListener('change',e=>{S.prov=e.target.value;render()});
 $('#loginForm').addEventListener('submit',async ev=>{ev.preventDefault();const d=new FormData(ev.target),m=$('#loginMsg'),b=ev.target.querySelector('button[type=submit]');b.disabled=true;m.textContent='Entrando…';m.className='small mut';
  const {data,error}=await SB.auth.signInWithPassword({email:d.get('email').trim(),password:d.get('password')});b.disabled=false;
