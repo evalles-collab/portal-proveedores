@@ -307,7 +307,7 @@ const VAL_HDR=['Proveedor','Archivo de relación','Fecha del Servicio','N° Caso
 const VAL_HIST_URL='https://docs.google.com/spreadsheets/d/portal-casos-aprobados-gno/edit';
 function valDoc(h){const b=`<script>window.claude={use:async function(n){var p=window.parent&&window.parent.__valBridge;return p?p(n,window):null}};try{localStorage.setItem('validador_drive_url_v1','${VAL_HIST_URL}')}catch(e){}<\/script><style>.page{max-width:none!important}body{padding:14px 10px 40px!important}.table-wrap table{min-width:1080px!important}#drive-url-input,#drive-clear-btn,#rel-dz,.previas-panel{display:none!important}.rel-files:not(:has(.file-loaded))::before{content:"Aún no hay relaciones. Tráelas desde el portal con «Pasar al validador» (arriba) o con el botón «Validar» de la pestaña Relaciones.";display:block;padding:14px 16px;border:1px dashed #c8d0dc;border-radius:10px;color:#5b6575;font-size:13px}</style>`;
  h=h.replace('function driveParseValues(values, provFallback){',"window.__valImpRel=function(buf,archivo,fecha){const wb=XLSX.read(buf,{type:'array',cellDates:true});const nm=wb.SheetNames.find(n=>/relaci[oó]n\\s*corregida/i.test(n))||wb.SheetNames[0];const values=XLSX.utils.sheet_to_json(wb.Sheets[nm],{header:1,raw:true,defval:null});const det=detectRelacionColumns(values);if(!det)return null;const rows=extractRelacionRows(values,det.hIdx,det.col);const prov=findLabelValue(values,'ALIADO COMERCIAL',det.hIdx)||'';return{prov,filas:rows.map(row=>{const key=driveKeyOfRow(row);return[prov,archivo,row.fecha?fmtDate(row.fecha):'',row.caso==null?'':String(row.caso),row.cedPaciente==null?'':String(row.cedPaciente),String(row.nomPaciente||''),row.tipo||'',String(row.turno||''),row.distancia||'',row.monto==null?'':row.monto,row.cedTitular==null?'':String(row.cedTitular),String(row.nomTitular||''),fecha||'',key]})}};function driveParseValues(values, provFallback){").replace('const filename = `relacion_corregida_','window.__valRf=rf.fileName;try{const _p=window.parent&&window.parent.__valPend,_l=rf.providerConfirmed||rf.providerRaw||rf.fileName,_s=semanaRelacionOf(rf),_r=(rf._results||[]);if(_p)_p({archivo:rf.fileName,filas:_r.filter(isUnresolved).map(x=>({key:driveKeyOfRow(x.row),vals:buildErrorRow(x,_l,_s)})),todas:_r.map(x=>driveKeyOfRow(x.row))})}catch(_e){console.error(_e)}const filename = `relacion_corregida_')
-  .replace(/Drive conectado:/g,'Historial del portal conectado:').replace(/no se pudo guardar en Drive:/g,'no se pudo guardar en el historial del portal:').replace(/`Drive: \$\{dr\.added\}/g,'`Historial del portal: ${dr.added}').replace(/'Drive: esta relación/g,"'Historial: esta relación").replace('Historial de casos aprobados (Google Drive / archivo)','Historial de casos aprobados (portal)').replace('Pega el enlace de la <b>Hoja de cálculo de Google</b> donde se guardan los casos ya aprobados.','En el portal este historial se conecta solo: son los casos aprobados guardados en el portal.').replace(' y cada vez que generes una relación corregida se agregan ahí',' y cada vez que generes una relación corregida se agregan al portal');
+  .replace('function renderAll(){','window.__valState=state;window.__valRender=function(){renderAll()};function renderAll(){').replace(/Drive conectado:/g,'Historial del portal conectado:').replace(/no se pudo guardar en Drive:/g,'no se pudo guardar en el historial del portal:').replace(/`Drive: \$\{dr\.added\}/g,'`Historial del portal: ${dr.added}').replace(/'Drive: esta relación/g,"'Historial: esta relación").replace('Historial de casos aprobados (Google Drive / archivo)','Historial de casos aprobados (portal)').replace('Pega el enlace de la <b>Hoja de cálculo de Google</b> donde se guardan los casos ya aprobados.','En el portal este historial se conecta solo: son los casos aprobados guardados en el portal.').replace(' y cada vez que generes una relación corregida se agregan ahí',' y cada vez que generes una relación corregida se agregan al portal');
  return /<head[^>]*>/i.test(h)?h.replace(/<head[^>]*>/i,m=>m+b):b+h}
 /* Casos pendientes por auditar: filas «sin resolver» (Pendiente o No aprobado) de cada relación corregida generada,
    en el formato del reporte «PENDIENTES POR AUDITAR» de la herramienta. Se guardan en casos_pendientes y se
@@ -553,6 +553,46 @@ async function valHist(tool,inp,win){const T=()=>SB.from('casos_aprobados');
   if(filas.length){const {error}=await T().upsert(filas,{onConflict:'id',ignoreDuplicates:true});if(error)throw{code:'tool_error',message:error.message}}
   S.valHistN=(S.valHistN||0)+filas.length;const h=$('#valhist');if(h)h.textContent=S.valHistN;return{updates:{updatedRows:filas.length}}}
  throw{code:'tool_error',message:'operación no disponible en el portal: '+tool}}
+/* Trabajo en curso del validador: se guarda solo en ESTE navegador (IndexedDB «gno-validador») cada 3 segundos:
+   el archivo de cada relación, el proveedor elegido, las hojas incluidas, las decisiones y notas de cada caso y la tasa.
+   Si la herramienta se recarga (cambio de pestaña, recarga de la página, cierre por error) se vuelve a cargar sola.
+   Se borra cuando se guarda la relación corregida de esa relación en el portal, o al quitarla con ✕ en el validador. */
+let VALIDB=null;const valFirmas={},VALENV=new Set();let valPrev=new Set(),valPrevWin=null,valRestaurando=false;
+function valIdb(){return VALIDB||(VALIDB=new Promise((ok,ko)=>{const rq=indexedDB.open('gno-validador',1);rq.onupgradeneeded=()=>rq.result.createObjectStore('trabajo',{keyPath:'key'});rq.onsuccess=()=>ok(rq.result);rq.onerror=()=>ko(rq.error)}))}
+async function valIdbOp(modo,fn){const db=await valIdb();return new Promise((ok,ko)=>{const tx=db.transaction('trabajo',modo),r=fn(tx.objectStore('trabajo'));tx.oncomplete=()=>ok(r&&r.result);tx.onerror=()=>ko(tx.error)})}
+const valIdbAll=()=>valIdbOp('readonly',st=>st.getAll()).then(l=>l||[]).catch(()=>[]);
+const valIdbPut=o=>valIdbOp('readwrite',st=>st.put(o)).catch(()=>{});
+const valIdbDel=k=>valIdbOp('readwrite',st=>st.delete(k)).catch(()=>{});
+const espera=ms=>new Promise(r=>setTimeout(r,ms));
+async function valAutoGuardar(){const fr=$('#valframe'),w=fr&&fr.contentWindow,st=w&&w.__valState;if(!st||valRestaurando)return;
+ if(w!==valPrevWin){valPrevWin=w;valPrev=new Set()} // herramienta recién cargada: lo que no esté aún no se quitó, falta recuperarlo
+ const now=new Set();
+ for(const rf of st.relFiles){if(!rf.fileName||!rf.rawFileBuf)continue;now.add(rf.fileName);if(VALENV.has(rf.fileName))continue;
+  const firma=JSON.stringify([rf.providerConfirmed||'',rf.hojasOff||{},rf.reviews||{},st.tasaBcv||'']);if(valFirmas[rf.fileName]===firma)continue;valFirmas[rf.fileName]=firma;
+  await valIdbPut({key:rf.fileName,fileName:rf.fileName,buf:rf.rawFileBuf,prov:rf.providerConfirmed||'',hojasOff:rf.hojasOff||{},reviews:JSON.parse(JSON.stringify(rf.reviews||{})),tasa:st.tasaBcv||'',relId:(S.valMap||{})[rf.fileName]||null,at:new Date().toISOString()})}
+ for(const k of valPrev)if(!now.has(k)){delete valFirmas[k];await valIdbDel(k)} // se quitó con ✕
+ valPrev=now}
+setInterval(valAutoGuardar,3000);
+async function valRestaurar(){const fr=$('#valframe'),w=fr&&fr.contentWindow;if(!w)return;let st=null;
+ for(let i=0;i<60&&!(st=w.__valState);i++)await espera(250);if(!st)return;
+ const recs=(await valIdbAll()).filter(x=>x.buf&&!VALENV.has(x.fileName)&&!st.relFiles.some(rf=>rf.fileName===x.fileName));if(!recs.length)return;
+ valRestaurando=true;try{
+  if(S.valMaestro)for(let i=0;i<120&&!st.master;i++)await espera(250); // espera el maestro para que el proveedor elegido exista en la lista
+  const inp=fr.contentDocument&&fr.contentDocument.getElementById('rel-input');if(!inp)return;
+  const dt=new DataTransfer();recs.forEach(x=>{if(x.relId)(S.valMap=S.valMap||{})[x.fileName]=x.relId;dt.items.add(new File([x.buf],x.fileName,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))});
+  inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}));
+  for(let i=0;i<80&&!recs.every(x=>st.relFiles.some(rf=>rf.fileName===x.fileName));i++)await espera(250);
+  let n=0,rev=0;recs.forEach(x=>{const rf=st.relFiles.find(r=>r.fileName===x.fileName);if(!rf)return;n++;
+   if(x.prov){rf.providerConfirmed=x.prov;rf.confidence=1}
+   rf.hojasOff=x.hojasOff||{};rf.rows=(rf.allRows||rf.rows).filter(r=>!(r._pendienteRow&&rf.hojasOff[r._pendienteSheetName]));
+   rf.reviews=x.reviews||{};rev+=Object.values(rf.reviews).filter(v=>(v.action&&v.action!=='pendiente')||v.nota).length});
+  const t=recs.find(x=>x.tasa);if(t&&!st.tasaBcv)st.tasaBcv=t.tasa;
+  if(w.__valRender)w.__valRender();
+  if(n)toast(`Recuperé tu trabajo en el validador: ${n} relación(es)${rev?` con ${rev} caso(s) ya revisados`:''}.`)}
+ finally{valRestaurando=false}}
+/* Al guardar la relación corregida en el portal, su trabajo guardado ya no hace falta. */
+async function valOlvidarRel(relId){const ks=new Set(Object.entries(S.valMap||{}).filter(([,v])=>v===relId).map(([k])=>k));
+ (await valIdbAll()).forEach(x=>{if(x.relId===relId)ks.add(x.key)});for(const k of ks){VALENV.add(k);delete valFirmas[k];await valIdbDel(k)}}
 /* Relaciones que los proveedores subieron al portal, para pasarlas al validador sin descargarlas. */
 const relsConArchivo=()=>S.rels.filter(r=>r.archPath).sort((a,b)=>(b.desde||b.fecha||'').localeCompare(a.desde||a.fecha||'')||P(a.prov).name.localeCompare(P(b.prov).name));
 function valCasosHTML(){return `<h3 style="margin:0 0 10px">Casos guardados</h3>
@@ -590,13 +630,13 @@ async function pasarAlValidador(ids,drv){const fr=$('#valframe'),msg=$(drv?'#val
  const rels=drv?ids.map(id=>(DRV||[]).find(x=>x.id===id)).filter(x=>x&&x.data.path).map(x=>({path:x.data.path,arch:x.data.nombre,nom:x.prov_id?P(x.prov_id).name:x.data.prov_nombre,sem:x.data.semana||x.data.mes,id:null}))
   :ids.map(id=>S.rels.find(r=>r.id===id)).filter(r=>r&&r.archPath).map(r=>({path:r.archPath,arch:r.arch,nom:P(r.prov).name,sem:r.sem,id:r.id}));
  if(!rels.length){toast('Marca al menos una relación');return}
- const dt=new DataTransfer(),fallas=[];
+ const dt=new DataTransfer(),fallas=[],repetidas=[],ya=new Set(((fr.contentWindow&&fr.contentWindow.__valState)||{relFiles:[]}).relFiles.map(x=>x.fileName));
  for(const [i,r] of rels.entries()){if(msg)msg.innerHTML=`<div class="aibox">Descargando ${i+1} de ${rels.length}: ${esc(r.nom)}…</div>`;
   try{const {data,error}=await SB.storage.from('documentos').download(r.path);if(error||!data)throw error||new Error('sin archivo');
-   const ext=(r.arch||'').match(/\.[a-z0-9]+$/i)?.[0]||'.xlsx';let fn=`${r.nom} - ${r.sem}${ext}`.replace(/[\\/:*?"<>|]/g,' ');if([...dt.files].some(f=>f.name===fn))fn=fn.replace(ext,` (${i+1})${ext}`);if(r.id)(S.valMap=S.valMap||{})[fn]=r.id;dt.items.add(new File([data],fn,{type:data.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))}
+   const ext=(r.arch||'').match(/\.[a-z0-9]+$/i)?.[0]||'.xlsx';let fn=`${r.nom} - ${r.sem}${ext}`.replace(/[\\/:*?"<>|]/g,' ');if([...dt.files].some(f=>f.name===fn))fn=fn.replace(ext,` (${i+1})${ext}`);if(ya.has(fn)){repetidas.push(r.nom);continue}if(r.id)(S.valMap=S.valMap||{})[fn]=r.id;dt.items.add(new File([data],fn,{type:data.type||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))}
   catch(e){fallas.push(r.nom)}}
  const n=dt.files.length;if(n){inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}))}
- if(msg)msg.innerHTML=`<div class="aibox ${fallas.length?'warn':'ok'}">Pasadas al validador: ${n}.${fallas.length?' No se pudieron descargar: '+esc(fallas.join(', '))+'.':''} Revisa el paso 2 de la herramienta.</div>`;
+ if(msg)msg.innerHTML=`<div class="aibox ${fallas.length?'warn':'ok'}">Pasadas al validador: ${n}.${repetidas.length?' Ya estaban en el validador: '+esc(repetidas.join(', '))+'.':''}${fallas.length?' No se pudieron descargar: '+esc(fallas.join(', '))+'.':''} Revisa el paso 2 de la herramienta.</div>`;
  if(drv)S.valDrvSel=[];else S.valSel=[];fr.scrollIntoView({behavior:'smooth',block:'start'})}
 /* El validador es parte del portal: public/validador.html es la herramienta del equipo SIN el baremo de tarifas.
    El baremo vive en la tabla privada `privado` (id 'baremo', formato compacto; solo equipo interno) y se inserta al abrir.
@@ -610,9 +650,9 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
    let h=await r.text();if(b)h=h.replace(/\/\*__BAREMO__\*\/\{[^\n]*?"providers":\[\]\}/,JSON.stringify(baremoExpand(b)).replace(/</g,'\\u003c'));
    VALHTML=h;VALPATH='portal';S.valMaestro=m||null;const mm=$('#valmae');if(mm)mm.innerHTML=valMaeHTML()}
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
-   $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
+   $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612181400';
+const VALV='202612181500';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -620,7 +660,7 @@ async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||
  catch(e){toast('No se pudo cargar el maestro en el validador: '+(e.message||e))}}
 const EVPAG={med(){return medHead()+'<div id="medbox"><p class="mut">Cargando…</p></div>'},
 val(){setTimeout(()=>{cargarValidador();valPendCont();valCuentaAp();valDrvCargar()},0);
- return `<div class="head"><div><h2>Validador de relaciones</h2><p class="mut small" style="margin:6px 0 0">Cruza las relaciones de servicio con el maestro del mes, el baremo de tarifas (vigente al ${fd('2026-09-15')}) y el despacho (Data SIGNO). Solo la ve el equipo interno.</p></div>
+ return `<div class="head"><div><h2>Validador de relaciones</h2><p class="mut small" style="margin:6px 0 0">Cruza las relaciones de servicio con el maestro del mes, el baremo de tarifas (vigente al ${fd('2026-09-15')}) y el despacho (Data SIGNO). Solo la ve el equipo interno. Lo que avances se guarda solo en este navegador y se recupera si la herramienta se recarga, hasta que guardes la relación corregida.</p></div>
  <div class="btns"><button class="btn pri" data-act="valFull">⛶ Pantalla completa</button><button class="btn" data-act="valWin">Abrir en ventana aparte</button></div></div>
  <div id="valmae" class="panel" style="margin-bottom:14px">${valMaeHTML()}</div>
  <div id="valcasos" class="panel" style="margin-bottom:14px">${valCasosHTML()}</div>
@@ -1103,7 +1143,7 @@ corrRel(e){const r=S.rels.find(x=>x.id===e.dataset.id);let parsed=null;
  ${foot('Guardar relación corregida','ok')}</form>`,f=>{
  const d=new FormData(f);if(parsed){r.casos=parsed.casos}else{const ap=+d.get('ap');if(!(ap>=0)||d.get('ap')===''){toast('Indica el monto aprobado');return}r.apManual=ap;if(!r.casos.length)r.manual=r.manual||{n:0,m:ap}}
  r.corregida=d.get('arch').name;r.corrPath=UP.arch||'';r.fcorr=today();const rt=readRate(f);if(!rt){toast('Indica la tasa BCV');return}r.tasa=rt;{const s0=S.sols.find(x=>x.rel===r.id&&x.estado==='pendiente');if(s0)s0.tasa={...rt}}let sol=null;if(d.get('cerrar')){if(parsed||!r.casos.length)sol=closeRel(r);else{r.casos.forEach(c=>{if(!c.st)c.st='aprobado'});sol=closeRel(r)}}else r.estado='revision';
- logRel(r,r.estado,'Relación corregida cargada: '+r.corregida,'Equipo interno');render();
+ logRel(r,r.estado,'Relación corregida cargada: '+r.corregida,'Equipo interno');valOlvidarRel(r.id);render();
  if(d.get('mail')){if(sol)mailModal('solicitud',sol);else mailModal('relEstado',r)}else{close();toast('Relación corregida guardada')}});
  wireRate($('#modal form'));$('#modal [name=arch]').addEventListener('change',async ev=>{const fl=ev.target.files[0],pv=$('#cprev'),mn=$('#cman');parsed=null;if(!fl)return;pv.innerHTML='<p class="small mut">Leyendo el archivo…</p>';
   try{parsed=await parseCorr(fl);if(!parsed.casos.length)throw new Error('sin casos');const t={casos:parsed.casos,manual:null};const tt=relTot(t);mn.hidden=true;
