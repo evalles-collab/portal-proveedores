@@ -612,7 +612,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612181130';
+const VALV='202612181400';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -1340,7 +1340,10 @@ viewInc(e){const x=S.incs.find(i=>i.id===e.dataset.id),emp=S.role==='emp',p=P(x.
  close();render();toast(emp?'Incidencia actualizada':'Respuesta enviada')});const th=$('#modal .thread');th.scrollTop=th.scrollHeight}
 };
 
-document.addEventListener('click',ev=>{const b=ev.target.closest('[data-act]');if(b&&A[b.dataset.act]){ev.preventDefault();A[b.dataset.act](b)}else if(ev.target.id==='ov')close()});
+document.addEventListener('click',ev=>{const b=ev.target.closest('[data-act]');if(b&&A[b.dataset.act]){ev.preventDefault();A[b.dataset.act](b)}else if(ev.target.id==='ov'&&ovDown)close()});
+/* El fondo oscuro solo cierra la ventana si el clic EMPIEZA y termina en él: al seleccionar texto arrastrando y soltar fuera
+   del recuadro (p. ej. para borrar todo el mensaje del correo) el navegador manda el clic al fondo y la ventana se cerraba. */
+let ovDown=false;document.addEventListener('pointerdown',ev=>{ovDown=ev.target.id==='ov'},true);
 document.addEventListener('submit',async ev=>{ev.preventDefault();if(!onSubmit)return;const f=ev.target,cb=onSubmit;for(const i of f.querySelectorAll('input[type=file][required]'))if(!fileOK(i.files[0])){toast('Adjunta el archivo');return}
  const btn=f.querySelector('button[type=submit]');UP={};if([...f.querySelectorAll('input[type=file]')].some(i=>fileOK(i.files[0]))){if(btn){btn.disabled=true;btn.dataset.t=btn.textContent;btn.textContent='Subiendo archivo…'}try{UP=await uploadFiles(f)}catch(e){toast('No se pudo subir el archivo: '+(e.message||e));if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}return}if(btn){btn.disabled=false;btn.textContent=btn.dataset.t}}
  cb(f)});
