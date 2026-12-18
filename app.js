@@ -98,7 +98,7 @@ const semOf=p=>{const c=(p.sem||[]).map(x=>x.c);return c.includes('rojo')?'rojo'
 const semTag=p=>{const s=semOf(p);return s?`<span class="pill ${SEMC[s][1]}"><span class="dot" style="background:${SEMC[s][2]}"></span>${SEMC[s][0]}</span>`:''};
 const claseTag=c=>c?`<span class="pill ${c==='A'?'p-ok':c==='B'?'p-sl':'p-warn'}">Tipo ${esc(c)}</span>`:`<span class="pill" style="color:var(--mut)">Sin tipo</span>`;
 const statTag=s=>s?pill(s==='ACTIVO'?'Activo':s==='EN PROCESO'?'En proceso':s,s==='ACTIVO'?'p-ok':'p-warn'):'';
-function rankOf(p,e){e=e||last(p);if(!e)return null;if(e.rank)return e.rank;const same=S.provs.map(last).filter(x=>x&&x.per===e.per&&x.nota!=null);return[1+same.filter(x=>x.nota>e.nota).length,same.length]}
+function rankOf(p,e){e=e||last(p);if(!e)return null;if(e.rank)return e.rank;const same=S.provs.map(x=>(x.evals||[]).find(y=>y.per===e.per)).filter(x=>x&&x.nota!=null);return[1+same.filter(x=>x.nota>e.nota).length,same.length]}
 const areaRows=e=>e.areas.filter(a=>!/^Bono/.test(a.a)).map(a=>{const n=num(a.n);return `<div class="row"><span>${esc(a.a)}</span><div class="meter"><i style="width:${n?n/5*100:0}%;background:${noteColor(n)}"></i></div><b class="num">${esc(a.n)}</b></div>`}).join('');
 function evalDetail(p,e,emp){const r=rankOf(p,e),bono=e.areas.find(a=>/^Bono/.test(a.a));
  const L=(t,a)=>a&&a.length?`<div><h3 style="margin-bottom:6px">${t}</h3><ul class="ul">${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'';
@@ -652,7 +652,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612181600';
+const VALV='202612181700';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -863,7 +863,7 @@ const claOrd=per=>{const m=String(per||'').match(/([A-Za-zÁÉÍÓÚáéíóú]+
 const claMeses=()=>[...new Set(S.provs.flatMap(p=>(p.evals||[]).map(e=>e.per)).filter(Boolean))].sort((a,b)=>claOrd(b).localeCompare(claOrd(a)));
 const claPrevNota=(p,e)=>{const l=(p.evals||[]).filter(x=>x.nota!=null&&claOrd(x.per)<claOrd(e.per)).sort((a,b)=>claOrd(b.per).localeCompare(claOrd(a.per)));return l.length?l[0].nota:(e.notaAnt!=null?+e.notaAnt:null)};
 const claEvo=(p,e)=>{const l=(p.evals||[]).filter(x=>x.nota!=null&&claOrd(x.per)<=claOrd(e.per)).sort((a,b)=>claOrd(a.per).localeCompare(claOrd(b.per))),v=l.map(x=>x.nota);if(l.length&&l[0].notaAnt!=null&&l.length<2)v.unshift(+l[0].notaAnt);return v};
-const claArea=(e,a)=>{const x=(e.areas||[]).find(z=>z.a===a);return x?num(x.n):null};
+const claArea=(e,a)=>{const x=(e.areas||[]).find(z=>z.a===a),n=x?num(x.n):null;return n!=null&&isFinite(n)&&n>0?n:null};
 function claLista(mes){return S.provs.map(p=>({p,e:(p.evals||[]).find(x=>x.per===mes)})).filter(x=>x.e&&x.e.nota!=null).map(x=>({...x,r:rankOf(x.p,x.e),ant:claPrevNota(x.p,x.e),tipo:x.e.tipo||x.p.clase||''})).sort((a,b)=>(a.r?a.r[0]:999)-(b.r?b.r[0]:999)||b.e.nota-a.e.nota)}
 function claFiltrada(){const q=valN(S.cq),l=claLista(S.clm||claMeses()[0]);return l.filter(x=>(!q||valN(x.p.name+' '+x.p.id+' '+(x.p.estado||'')).includes(q))&&(!S.ct||(S.ct==='-'?!x.tipo:x.tipo===S.ct))&&(!S.ce||x.p.estado===S.ce))}
 const claVar=(n,a)=>a==null?'<span class="mut small">—</span>':(d=>`<span class="small" style="color:${d>0?'var(--ok)':d<0?'var(--red)':'var(--mut)'}">${d>0?'▲':d<0?'▼':'='} ${d?fmtN(Math.abs(Math.round(d*10)/10)):''}</span><div class="mut small">antes ${fmtN(a)}</div>`)(Math.round((n-a)*10)/10);
