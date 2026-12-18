@@ -98,9 +98,9 @@ const semOf=p=>{const c=(p.sem||[]).map(x=>x.c);return c.includes('rojo')?'rojo'
 const semTag=p=>{const s=semOf(p);return s?`<span class="pill ${SEMC[s][1]}"><span class="dot" style="background:${SEMC[s][2]}"></span>${SEMC[s][0]}</span>`:''};
 const claseTag=c=>c?`<span class="pill ${c==='A'?'p-ok':c==='B'?'p-sl':'p-warn'}">Tipo ${esc(c)}</span>`:`<span class="pill" style="color:var(--mut)">Sin tipo</span>`;
 const statTag=s=>s?pill(s==='ACTIVO'?'Activo':s==='EN PROCESO'?'En proceso':s,s==='ACTIVO'?'p-ok':'p-warn'):'';
-function rankOf(p){const e=last(p);if(!e)return null;if(e.rank)return e.rank;const same=S.provs.map(last).filter(x=>x&&x.per===e.per&&x.nota!=null);return[1+same.filter(x=>x.nota>e.nota).length,same.length]}
+function rankOf(p,e){e=e||last(p);if(!e)return null;if(e.rank)return e.rank;const same=S.provs.map(last).filter(x=>x&&x.per===e.per&&x.nota!=null);return[1+same.filter(x=>x.nota>e.nota).length,same.length]}
 const areaRows=e=>e.areas.filter(a=>!/^Bono/.test(a.a)).map(a=>{const n=num(a.n);return `<div class="row"><span>${esc(a.a)}</span><div class="meter"><i style="width:${n?n/5*100:0}%;background:${noteColor(n)}"></i></div><b class="num">${esc(a.n)}</b></div>`}).join('');
-function evalDetail(p,e,emp){const r=rankOf(p),bono=e.areas.find(a=>/^Bono/.test(a.a));
+function evalDetail(p,e,emp){const r=rankOf(p,e),bono=e.areas.find(a=>/^Bono/.test(a.a));
  const L=(t,a)=>a&&a.length?`<div><h3 style="margin-bottom:6px">${t}</h3><ul class="ul">${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'';
  return `<div class="evhead"><div><div class="mut small">Evaluación de desempeño · ${esc(e.per)}</div><div class="score" style="color:${noteColor(e.nota)}">${fmtN(e.nota)}<span class="mut" style="font-size:18px"> / 5</span></div>
  ${r?`<div style="font-weight:600">Puesto ${r[0]} de ${r[1]} proveedores</div>`:''}${e.zona?`<div class="small mut" style="margin-top:4px">Zona: ${esc(e.zona)}</div>`:''}</div>
@@ -196,7 +196,7 @@ const fileOK=f=>f&&f.size>0;
 
 const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
- emp:[['res','Bandeja'],['prv','Proveedores'],['cob','Zonas de cobertura'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
+ emp:[['res','Bandeja'],['prv','Proveedores'],['cla','Clasificación'],['cob','Zonas de cobertura'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
 const medAplica=id=>!!(DATA.medsync&&(DATA.medsync.provs||[]).includes(id));
 const conMed=(l,despues)=>{const i=l.findIndex(t=>t[0]===despues);return [...l.slice(0,i+1),['med',S.role==='emp'?'Medicamentos AMD':'Medicamentos'],...l.slice(i+1)]};
 const tabsMulti=()=>{const l=[...TABS.prov],i=l.findIndex(t=>t[0]==='rel');l.splice(i+1,0,['cas','Casos']);return l};
@@ -652,7 +652,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612181500';
+const VALV='202612181600';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -855,6 +855,43 @@ EV.cob=function(){const l=cobProvs(),n=k=>l.filter(p=>cobSt(p)===k).length,est=[
  <select data-in="zf" aria-label="Filtrar por avance"><option value="">Todo avance</option>${Object.entries(COBST).map(([k,v])=>`<option value="${k}" ${S.zf===k?'selected':''}>${v[0]}</option>`).join('')}</select></div>
  <div class="scroll"><table class="stack"><thead><tr><th>Proveedor</th><th>Estados (llenadas/total)</th><th>Avance</th><th>Con cobertura</th><th>Nota en evaluación</th><th></th></tr></thead><tbody id="cobBody">${cobRows()}</tbody></table></div>
  <div class="panel" style="margin-top:28px"><h3>Cobertura de la red por estado</h3><div style="margin-top:10px">${cobPorEstado()}</div></div>`};
+/* ---------- Clasificación: vista del equipo interno, mes a mes (solo consulta) ----------
+   Ranking de los proveedores evaluados en el mes elegido: tipo, nota, puesto, variación contra el mes anterior
+   (evaluación anterior o, si no está en el portal, la «nota anterior» que trae la evaluación) y nota por área. */
+const CLA_AREAS=[['Disponibilidad','Disp.'],['Disponibilidad en la mañana','Mañana'],['Rapidez de respuesta','Rapidez'],['Seguimiento del caso','Seguim.'],['Envío de la bio','Bio'],['Entrega del informe','Informe'],['Calidad del informe','Calidad inf.'],['Zonas de cobertura','Cobertura']];
+const claOrd=per=>{const m=String(per||'').match(/([A-Za-zÁÉÍÓÚáéíóú]+)\s+(\d{4})/);if(!m)return '0000-00';const i=VAL_MESES.findIndex(x=>valN(x)===valN(m[1]));return `${m[2]}-${String(i+1).padStart(2,'0')}`};
+const claMeses=()=>[...new Set(S.provs.flatMap(p=>(p.evals||[]).map(e=>e.per)).filter(Boolean))].sort((a,b)=>claOrd(b).localeCompare(claOrd(a)));
+const claPrevNota=(p,e)=>{const l=(p.evals||[]).filter(x=>x.nota!=null&&claOrd(x.per)<claOrd(e.per)).sort((a,b)=>claOrd(b.per).localeCompare(claOrd(a.per)));return l.length?l[0].nota:(e.notaAnt!=null?+e.notaAnt:null)};
+const claEvo=(p,e)=>{const l=(p.evals||[]).filter(x=>x.nota!=null&&claOrd(x.per)<=claOrd(e.per)).sort((a,b)=>claOrd(a.per).localeCompare(claOrd(b.per))),v=l.map(x=>x.nota);if(l.length&&l[0].notaAnt!=null&&l.length<2)v.unshift(+l[0].notaAnt);return v};
+const claArea=(e,a)=>{const x=(e.areas||[]).find(z=>z.a===a);return x?num(x.n):null};
+function claLista(mes){return S.provs.map(p=>({p,e:(p.evals||[]).find(x=>x.per===mes)})).filter(x=>x.e&&x.e.nota!=null).map(x=>({...x,r:rankOf(x.p,x.e),ant:claPrevNota(x.p,x.e),tipo:x.e.tipo||x.p.clase||''})).sort((a,b)=>(a.r?a.r[0]:999)-(b.r?b.r[0]:999)||b.e.nota-a.e.nota)}
+function claFiltrada(){const q=valN(S.cq),l=claLista(S.clm||claMeses()[0]);return l.filter(x=>(!q||valN(x.p.name+' '+x.p.id+' '+(x.p.estado||'')).includes(q))&&(!S.ct||(S.ct==='-'?!x.tipo:x.tipo===S.ct))&&(!S.ce||x.p.estado===S.ce))}
+const claVar=(n,a)=>a==null?'<span class="mut small">—</span>':(d=>`<span class="small" style="color:${d>0?'var(--ok)':d<0?'var(--red)':'var(--mut)'}">${d>0?'▲':d<0?'▼':'='} ${d?fmtN(Math.abs(Math.round(d*10)/10)):''}</span><div class="mut small">antes ${fmtN(a)}</div>`)(Math.round((n-a)*10)/10);
+function claRows(){const l=claFiltrada();if(!l.length)return `<tr><td colspan="${6+CLA_AREAS.length}" class="mut">Ningún proveedor con ese filtro.</td></tr>`;
+ return l.map(({p,e,r,ant,tipo})=>{const bono=(e.areas||[]).find(a=>/^Bono/.test(a.a)),evo=claEvo(p,e);return `<tr>
+ <td data-l="Puesto"><b>${r?r[0]:'—'}</b>${r?`<span class="mut small"> de ${r[1]}</span>`:''}</td>
+ <td data-l="Proveedor"><b>${esc(p.name)}</b><div class="mut small">${esc(p.id)} · ${esc(p.estado||'')}</div></td>
+ <td data-l="Tipo">${claseTag(tipo)}</td>
+ <td data-l="Nota"><b style="font-size:18px;color:${noteColor(e.nota)}">${fmtN(e.nota)}</b><span class="mut"> / 5</span>${bono?`<div class="small p-ok">bono ${esc(bono.n)}</div>`:''}</td>
+ <td data-l="Variación">${claVar(e.nota,ant)}${evo.length>1?`<div class="mut small">${evo.map(fmtN).join(' → ')}</div>`:''}</td>
+ ${CLA_AREAS.map(([a,c])=>{const n=claArea(e,a);return `<td data-l="${esc(c)}" style="text-align:center">${n==null?'<span class="mut">—</span>':`<b style="color:${noteColor(n)}">${fmtN(n)}</b>`}</td>`}).join('')}
+ <td><button class="btn" data-act="verEvalMes" data-id="${esc(p.id)}" data-per="${esc(e.per)}">Ver</button></td></tr>`}).join('')}
+EV.cla=function(){const meses=claMeses();if(!meses.length)return '<div class="head"><div><h2>Clasificación</h2></div></div><div class="empty">Todavía no hay evaluaciones registradas.</div>';
+ if(!meses.includes(S.clm))S.clm=meses[0];const mes=S.clm,l=claLista(mes),n=k=>l.filter(x=>x.tipo===k).length,avg=l.reduce((t,x)=>t+x.e.nota,0)/(l.length||1),
+  ants=l.filter(x=>x.ant!=null),avgAnt=ants.reduce((t,x)=>t+x.ant,0)/(ants.length||1),sube=ants.filter(x=>x.e.nota>x.ant).length,baja=ants.filter(x=>x.e.nota<x.ant).length,
+  sinEval=S.provs.filter(p=>!isRU(p)&&!(p.evals||[]).some(x=>x.per===mes)).length,est=[...new Set(l.map(x=>x.p.estado).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+ return `<div class="head"><div><h2>Clasificación de proveedores</h2><p class="mut small" style="margin:6px 0 0">Ranking del mes según la evaluación de desempeño. Solo consulta: las evaluaciones se registran desde Proveedores › Evaluación.</p></div>
+ <div class="btns"><select data-in="clm" aria-label="Mes">${meses.map(m=>`<option ${m===mes?'selected':''}>${esc(m)}</option>`).join('')}</select><button class="btn" data-act="claXls">Descargar Excel</button></div></div>
+ <div class="kpis" style="display:flex;gap:12px;flex-wrap:wrap;margin:0 0 14px">
+  <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Evaluados en ${esc(mes)}</div><b style="font-size:22px">${l.length}</b>${sinEval?`<div class="mut small">${sinEval} APH sin evaluación</div>`:''}</div>
+  <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Nota media</div><b style="font-size:22px;color:${noteColor(avg)}">${fmtN(Math.round(avg*10)/10)}</b><span class="mut"> / 5</span>${ants.length?`<div class="mut small">mes anterior ${fmtN(Math.round(avgAnt*10)/10)}</div>`:''}</div>
+  <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Por tipo</div>${claseTag('A')} <b>${n('A')}</b> ${claseTag('B')} <b>${n('B')}</b> ${claseTag('C')} <b>${n('C')}</b></div>
+  <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Contra el mes anterior</div><span class="p-ok">▲ ${sube} suben</span> · <span class="p-bad">▼ ${baja} bajan</span><div class="mut small">${ants.length-sube-baja} igual</div></div></div>
+ <div class="tools"><input type="search" data-in="cq" placeholder="Buscar proveedor" value="${esc(S.cq||'')}" aria-label="Buscar proveedor">
+ <select data-in="ct" aria-label="Filtrar por tipo"><option value="">Todos los tipos</option>${['A','B','C'].map(k=>`<option value="${k}" ${S.ct===k?'selected':''}>Tipo ${k}</option>`).join('')}<option value="-" ${S.ct==='-'?'selected':''}>Sin tipo</option></select>
+ <select data-in="ce" aria-label="Filtrar por estado"><option value="">Todos los estados</option>${est.map(e=>`<option ${S.ce===e?'selected':''}>${esc(e)}</option>`).join('')}</select></div>
+ <div class="scroll"><table class="stack"><thead><tr><th>Puesto</th><th>Proveedor</th><th>Tipo</th><th>Nota</th><th>Vs. mes anterior</th>${CLA_AREAS.map(([a,c])=>`<th title="${esc(a)}" style="text-align:center">${esc(c)}</th>`).join('')}<th></th></tr></thead><tbody id="claBody">${claRows()}</tbody></table></div>
+ <p class="small mut" style="margin:8px 0 0">Notas por área de 1 a 5. «Vs. mes anterior» compara con la evaluación anterior registrada en el portal; para octubre usa la nota anterior que trae la evaluación de noviembre.</p>`};
 
 let USERS=[];
 async function loadUsers(){const b=$('#accBody');if(b)b.innerHTML='<tr><td colspan="4" class="mut">Cargando accesos…</td></tr>';try{USERS=await fn('usuarios',{accion:'listar'});renderUsers()}catch(e){if(b)b.innerHTML=`<tr><td colspan="4"><div class="why">${esc(e.message)}</div></td></tr>`}}
@@ -1016,6 +1053,11 @@ borrar(e){if(S.role!=='emp')return;const k=e.dataset.k,g=e.dataset.g,lista=g?S[k
   if(bloqueo)return;if(k==='pags')lista.forEach(g=>pagSols(g).forEach(x=>{const n=ndDe(x);if(n&&['solicitada','rechazada'].includes(n.estado))S.nds.splice(S.nds.indexOf(n),1);x.estado='validada';delete x.pago}));if(k==='sols')lista.forEach(x=>{S.nds=S.nds.filter(n=>!(x.fac&&n.prov===x.prov&&n.fac===x.fac.num&&n.estado==='solicitada'))});
   const ids=new Set(lista.map(x=>x.id));S[k]=S[k].filter(x=>!ids.has(x.id));close();render();toast(g?`Minuta eliminada para ${lista.length} proveedores`:'Eliminado')})},
 ffil(e){S.ff=e.dataset.v;render()},
+verEvalMes(e){const p=P(e.dataset.id),ev=(p.evals||[]).find(x=>x.per===e.dataset.per)||last(p);
+ modal(`<div class="mut small">${esc(p.id)} · ${claseTag(ev.tipo||p.clase)}</div><h2 style="margin:6px 0 14px">${esc(p.name)}</h2>${evalDetail(p,ev,true)}<div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div>`,null,true)},
+claXls(){(async()=>{try{await loadXLSX();const l=claFiltrada(),cols=['Puesto','Código','Proveedor','Estado','Tipo','Nota','Nota mes anterior','Variación',...CLA_AREAS.map(x=>x[0]),'Bono'];
+ const rows=l.map(({p,e,r,ant,tipo})=>{const b=(e.areas||[]).find(a=>/^Bono/.test(a.a));return[r?r[0]:'',p.id,p.name,p.estado||'',tipo,e.nota,ant==null?'':ant,ant==null?'':Math.round((e.nota-ant)*10)/10,...CLA_AREAS.map(([a])=>claArea(e,a)??''),b?b.n:'']});
+ const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:c==='Proveedor'?36:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Clasificación');XLSX.writeFile(wb,`clasificacion_${claOrd(S.clm)}_${today()}.xlsx`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}})()},
 verCob(e){const p=P(e.dataset.id),l=p.cob||[];
  modal(`<div class="mut small">${esc(p.id)} · ${esc(cobTxt(p))}</div><h2 style="margin:6px 0 12px">Zonas de cobertura · ${esc(p.name)}</h2>
  ${cobDetail(p)}
@@ -1395,7 +1437,7 @@ document.addEventListener('change',async ev=>{const t=ev.target;if(!t.matches||!
   const m={path,nombre:f.name,fecha:today(),por:(SESSION&&SESSION.user&&SESSION.user.email)||''};const {error:e2}=await SB.from('privado').upsert({id:'maestro',data:m});if(e2)throw e2;
   S.valMaestro=m;const mm=$('#valmae');if(mm)mm.innerHTML=valMaeHTML();
   const fr=$('#valframe');if(fr){fr.remove();cargarValidador()}toast('Maestro del mes guardado y cargado en el validador')}catch(e){toast('No se pudo subir el maestro: '+(e.message||e))}finally{t.value=''}});
-document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;if(k==='pq'){const pos=ev.target.selectionStart;render();const i=document.querySelector('[data-in=pq]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}return}const b=$('#provBody');if(b)b.innerHTML=provRows();const cb=$('#cobBody');if(cb)cb.innerHTML=cobRows();if($('#accBody'))renderUsers()});
+document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;if(k==='pq'){const pos=ev.target.selectionStart;render();const i=document.querySelector('[data-in=pq]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}return}const b=$('#provBody');if(b)b.innerHTML=provRows();const cb=$('#cobBody');if(cb)cb.innerHTML=cobRows();if(k==='clm'){render();return}const clb=$('#claBody');if(clb)clb.innerHTML=claRows();if($('#accBody'))renderUsers()});
 $('#provSel').addEventListener('change',e=>{S.prov=e.target.value;render()});
 $('#loginForm').addEventListener('submit',async ev=>{ev.preventDefault();const d=new FormData(ev.target),m=$('#loginMsg'),b=ev.target.querySelector('button[type=submit]');b.disabled=true;m.textContent='Entrando…';m.className='small mut';
  const {data,error}=await SB.auth.signInWithPassword({email:d.get('email').trim(),password:d.get('password')});b.disabled=false;
