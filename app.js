@@ -222,7 +222,7 @@ const fileOK=f=>f&&f.size>0;
 
 const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
- emp:[['res','Bandeja'],['prv','Proveedores'],['cla','Clasificación'],['cob','Zonas de cobertura'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['plan','Planificación de pago'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
+ emp:[['res','Bandeja'],['prv','Proveedores'],['cla','Clasificación'],['sus','Para suspender'],['cob','Zonas de cobertura'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['plan','Planificación de pago'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
 const medAplica=id=>!!(DATA.medsync&&(DATA.medsync.provs||[]).includes(id));
 const conMed=(l,despues)=>{const i=l.findIndex(t=>t[0]===despues);return [...l.slice(0,i+1),['med',S.role==='emp'?'Medicamentos AMD':'Medicamentos'],...l.slice(i+1)]};
 const tabsMulti=()=>{const l=[...TABS.prov],i=l.findIndex(t=>t[0]==='rel');l.splice(i+1,0,['cas','Casos']);return l};
@@ -684,7 +684,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612211545';
+const VALV='202612211615';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -880,6 +880,38 @@ inc(){const l=incList(S.incs),t=today();
  ${l.length?`<div class="scroll"><table class="stack"><thead><tr><th>N.º</th><th>Proveedor</th><th>Asunto</th><th>Prioridad</th><th>Responsable</th><th class="num">Días</th><th>Estado</th><th></th></tr></thead><tbody>
  ${l.map(x=>`<tr><td><b>${esc(x.id)}</b><div class="mut small">${x.origen==='prov'?'Del proveedor':'Interna'}${ejTag(x)}</div></td><td>${provCell(x.prov)}</td><td>${esc(x.asunto)}<div class="mut small">${esc(x.cat)}${x.ref?' · '+esc(x.ref):''}</div></td><td>${prio(x.prio)}</td><td class="small">${esc(x.resp)}</td><td class="num">${days(x.fecha,x.cierre||t)}</td><td>${pill(...IST[x.estado])}</td><td><button class="btn" data-act="viewInc" data-id="${esc(x.id)}">Abrir</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">No hay incidencias en este filtro.</div>`}`}
 };
+/* ---------- Proveedores para suspender (equipo interno, solo consulta) ----------
+   Tres criterios: nota global del último mes evaluado por debajo del mínimo (por defecto 3, «Regular» o menos),
+   expediente con documentos vencidos, faltantes o rechazados (o sin expediente) y, para APH y múltiples, zonas de
+   cobertura sin hoja o con parroquias sin llenar. Recomendación: «Suspender» con nota menor a 2 o con dos o más
+   criterios; «En observación» con uno. Es una guía: el portal no suspende a nadie solo. */
+function susEval(p){const min=+(S.susMin||3),ev=(p.evals||[]).filter(e=>e.nota!=null&&e.nota!=='').sort((a,b)=>claOrd(b.per).localeCompare(claOrd(a.per))),ult=ev[0],ant=ev[1];
+ const st=expStat(p.id),aph=!isRU(p),ct=cobTot(p),mot=[];let grave=false;
+ if(ult&&+ult.nota<min){mot.push({k:'nota',t:`Nota ${fmtN(ult.nota)} en ${ult.per.toLowerCase()} (${NIV[Math.max(1,Math.min(5,Math.round(+ult.nota)))]||''})${ant&&+ant.nota<min?` y ${fmtN(ant.nota)} el mes anterior`:''}`});if(+ult.nota<2||(ant&&+ant.nota<min))grave=true}
+ if(!st.has)mot.push({k:'exp',t:'Sin expediente cargado'});
+ else{const v=[st.vencido&&`${st.vencido} vencido${st.vencido>1?'s':''}`,st.faltante&&`${st.faltante} faltante${st.faltante>1?'s':''}`,st.rechazado&&`${st.rechazado} rechazado${st.rechazado>1?'s':''}`].filter(Boolean);if(v.length)mot.push({k:'exp',t:`Expediente: ${v.join(', ')} (${st.pct} % completo)`})}
+ if(aph){if(!(p.cob||[]).length)mot.push({k:'cob',t:'Sin hoja de zonas de cobertura'});else if(ct.c<ct.t)mot.push({k:'cob',t:`Cobertura incompleta: ${ct.c} de ${ct.t} parroquias llenadas`})}
+ const rec=!mot.length?'':grave||new Set(mot.map(m=>m.k)).size>=2?'suspender':'observacion';
+ return{p,ult,ant,st,ct,aph,mot,rec}}
+function susLista(){const f=S.susF||{};return S.provs.map(susEval).filter(x=>x.rec).filter(x=>(!f.r||x.rec===f.r)&&(!f.c||x.mot.some(m=>m.k===f.c))&&(!f.q||valN(x.p.name).includes(valN(f.q))))
+ .sort((a,b)=>(a.rec===b.rec?0:a.rec==='suspender'?-1:1)||b.mot.length-a.mot.length||((a.ult?+a.ult.nota:9)-(b.ult?+b.ult.nota:9)))}
+function susFilas(){const l=susLista();return l.map(x=>`<tr><td data-l="Proveedor"><b>${esc(x.p.name)}</b><div class="mut small">${esc(catTxt(x.p))}${x.p.estado?' · '+esc(x.p.estado):''}</div></td>
+ <td data-l="Recomendación">${x.rec==='suspender'?pill('Suspender','p-bad'):pill('En observación','p-warn')}</td>
+ <td data-l="Nota" class="num">${x.ult?`<b>${fmtN(x.ult.nota)}</b><div class="mut small">${esc(x.ult.per)}</div>`:'<span class="mut small">sin evaluación</span>'}</td>
+ <td data-l="Expediente">${x.st.has?`${x.st.pct} %${x.st.vencido?`<div class="small p-bad">${x.st.vencido} vencido${x.st.vencido>1?'s':''}</div>`:''}${x.st.faltante?`<div class="small">${x.st.faltante} faltante${x.st.faltante>1?'s':''}</div>`:''}`:'<span class="small p-bad">sin expediente</span>'}</td>
+ <td data-l="Cobertura">${x.aph?((x.p.cob||[]).length?`${x.ct.c} de ${x.ct.t}`:'<span class="small p-bad">sin hoja</span>'):'<span class="mut small">no aplica</span>'}</td>
+ <td data-l="Motivos" class="small">${x.mot.map(m=>`<div>• ${esc(m.t)}</div>`).join('')}</td>
+ <td><button class="btn" data-act="susAviso" data-id="${esc(x.p.id)}">Enviar aviso</button></td></tr>`).join('')||'<tr><td colspan="7" class="mut">Ningún proveedor cumple estos criterios.</td></tr>'}
+EV.sus=function(){const all=S.provs.map(susEval).filter(x=>x.rec),f=S.susF||{},n=r=>all.filter(x=>x.rec===r).length,nc=k=>all.filter(x=>x.mot.some(m=>m.k===k)).length;
+ return `<div class="head"><div><h2>Proveedores para suspender</h2><p class="mut small" style="margin:6px 0 0">Proveedores con nota baja en su última evaluación, expediente incompleto o vencido, o zonas de cobertura sin llenar. Es una recomendación: la decisión y la suspensión las hace el equipo.</p></div><div class="btns"><button class="btn" data-act="susXls">Descargar Excel</button></div></div>
+ <div class="kpis k4">${[['suspender','Suspender',n('suspender'),'p-bad'],['observacion','En observación',n('observacion'),'p-warn']].map(([k,t,v])=>`<button class="kpi ${f.r===k?'on':''}" data-act="susR" data-v="${k}"><span>${t}</span><b>${v}</b></button>`).join('')}
+ ${[['nota','Nota baja'],['exp','Expediente'],['cob','Cobertura']].map(([k,t])=>`<button class="kpi ${f.c===k?'on':''}" data-act="susC" data-v="${k}"><span>${t}</span><b>${nc(k)}</b></button>`).join('')}</div>
+ <div class="btns" style="flex-wrap:wrap;margin:14px 0 10px;align-items:flex-end"><input type="search" data-sus="q" value="${esc(f.q||'')}" placeholder="Buscar proveedor…" style="min-width:220px">
+ <label class="small" style="display:flex;gap:6px;align-items:center">Nota mínima<input type="number" step="0.1" min="1" max="5" data-sus="min" value="${esc(S.susMin||3)}" style="width:80px"></label>
+ ${f.r||f.c||f.q?'<button class="btn" data-act="susLimpiar">Quitar filtros</button>':''}</div>
+ <p class="small mut" style="margin:0 0 8px"><b>Suspender:</b> nota menor a 2, nota bajo el mínimo dos meses seguidos, o dos o más criterios a la vez. <b>En observación:</b> un solo criterio. La red de urgencias no lleva zonas de cobertura.</p>
+ <div class="scroll"><table class="stack"><thead><tr><th>Proveedor</th><th>Recomendación</th><th class="num">Nota</th><th>Expediente</th><th>Cobertura</th><th>Motivos</th><th></th></tr></thead><tbody id="susBody">${susFilas()}</tbody></table></div>`};
+document.addEventListener('input',ev=>{const t=ev.target;if(!t.matches||!t.matches('[data-sus]'))return;if(t.dataset.sus==='min'){S.susMin=+t.value||3}else S.susF={...(S.susF||{}),q:t.value};const b=$('#susBody');if(b)b.innerHTML=susFilas()});
 /* ---------- Planificación de pago (equipo interno) ----------
    Se sube el Excel de pagos de la semana (exportado de Odoo: Número, Nombre del contacto…, Fecha de la factura,
    Referencia, Total en moneda firmado, Etiquetas De Contacto), se indica la fecha y la tasa BCV del pago y el portal
@@ -1128,6 +1160,7 @@ const aiSlot=`<div class="full"><div class="aiout" aria-live="polite"></div><but
 const firstEmail=p=>(p.email||'').split(/[;,\s]+/).filter(x=>x.includes('@'))[0]||'';
 function mailFor(kind,o){const p=o._p||P(o.prov),hi=`Buenos días, ${p.contacto||p.name}:\n\n`,bye=`\n\nPuede cargar o consultar el documento en el portal de proveedores.\n\nSaludos,\n${S.cfg.firma}`;
  const M={
+  riesgo:[`Aviso: revisión de su desempeño como proveedor de Grupo Nueve Once`,`${hi}Al revisar su desempeño y su información en el portal de proveedores encontramos lo siguiente:\n\n${o.motivos||''}\n\n${o.rec==='suspender'?'Esta situación puede llevar a la suspensión de su servicio como proveedor de la red.':'Por esta situación quedó en observación.'} Le pedimos regularizarla a la brevedad: actualice su expediente y sus zonas de cobertura en el portal y revise los compromisos de su evaluación.${bye}`],
   acceso:[`Acceso al portal de proveedores de Grupo Nueve Once`,`${hi}Le damos acceso al portal de proveedores de Grupo Nueve Once, donde podrá ver su clasificación y evaluaciones, mantener su expediente, cargar relaciones de servicio, facturas y notas de débito, y reportar incidencias.\n\n• Dirección: ${location.origin+location.pathname}\n• Usuario: ${o.email}\n• Contraseña temporal: ${o.password}\n\nAl entrar, cámbiela desde «Cambiar contraseña».\n\nSaludos,\n${S.cfg.firma}`],
   casoEstado:[`Caso ${o.caso}: ${(KST[o.estado]||[o.estado])[0]}`,`${hi}Revisamos el caso ${o.caso} (${o.servicio}, atención del ${fd(o.fecha)}). Resultado: ${(KST[o.estado]||[o.estado])[0]}.${o.obs?'\n\n'+o.obs:''}${o.estado==='devuelto'?'\n\nPor favor corrija y reenvíe el caso desde el portal.':''}${bye}`],
   minuta:[`Minuta: ${o.titulo} (${fd(o.fecha)})`,`${hi}Publicamos en el portal la minuta de la reunión del ${fd(o.fecha)}: ${o.titulo}.${o.resumen?'\n\n'+o.resumen:''}${(o.acuerdos||[]).length?'\n\nAcuerdos:\n'+o.acuerdos.map(a=>`• ${a.texto} (responsable: ${a.resp}${a.fecha?', fecha límite '+fd(a.fecha):''})`).join('\n'):''}\n\nPor favor confirme su lectura en el portal.${bye}`],
@@ -1235,6 +1268,13 @@ ffil(e){S.ff=e.dataset.v;render()},
 certPrint(e){certVer(P(S.role==='prov'?S.prov:e.dataset.id),e.dataset.per)},
 verEvalMes(e){const p=P(e.dataset.id),ev=(p.evals||[]).find(x=>x.per===e.dataset.per)||last(p);
  modal(`<div class="mut small">${esc(p.id)} · ${claseTag(ev.tipo||p.clase)}</div><h2 style="margin:6px 0 14px">${esc(p.name)}</h2>${evalDetail(p,ev,true)}<div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div>`,null,true)},
+susR(e){const f=S.susF||{};S.susF={...f,r:f.r===e.dataset.v?'':e.dataset.v};render()},
+susC(e){const f=S.susF||{};S.susF={...f,c:f.c===e.dataset.v?'':e.dataset.v};render()},
+susLimpiar(){S.susF={};render()},
+susAviso(e){const x=susEval(P(e.dataset.id));mailModal('riesgo',{prov:x.p.id,motivos:x.mot.map(m=>'• '+m.t).join('\n'),rec:x.rec})},
+susXls(){(async()=>{try{await loadXLSX();const l=susLista(),cols=['Proveedor','Categoría','Recomendación','Último mes evaluado','Nota','Expediente %','Vencidos','Faltantes','Parroquias llenadas','Parroquias totales','Motivos','Correo'];
+ const rows=l.map(x=>[x.p.name,catTxt(x.p),x.rec==='suspender'?'Suspender':'En observación',x.ult?x.ult.per:'',x.ult?+x.ult.nota:'',x.st.has?x.st.pct:'',x.st.vencido||0,x.st.faltante||0,x.aph?x.ct.c:'',x.aph?x.ct.t:'',x.mot.map(m=>m.t).join(' · '),firstEmail(x.p)]);
+ const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:/Proveedor|Motivos/.test(c)?44:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Para suspender');XLSX.writeFile(wb,`proveedores_para_suspender_${today()}.xlsx`)}catch(err){toast('No se pudo crear el Excel: '+(err.message||err))}})()},
 planTasaBcv(){if(!PLAN||!RK.length)return;PLAN.tasa=r4(DATA.rates[RK[RK.length-1]]);plGuardarYa();$('#planbox').innerHTML=planHTML()},planXls(){plXls().catch(e=>toast('No se pudo crear el Excel: '+(e.message||e)))},planNd(){plNd()},planMail(){plMail()},
 claXls(){(async()=>{try{await loadXLSX();const l=claFiltrada(),cols=['Puesto','Código','Proveedor','Estado','Tipo','Nota','Nota mes anterior','Variación',...CLA_AREAS.map(x=>x[0]),'Bono'];
  const rows=l.map(({p,e,r,ant,tipo})=>{const b=(e.areas||[]).find(a=>/^Bono/.test(a.a));return[r?r[0]:'',p.id,p.name,p.estado||'',tipo,e.nota,ant==null?'':ant,ant==null?'':Math.round((e.nota-ant)*10)/10,...CLA_AREAS.map(([a])=>claArea(e,a)??''),b?b.n:'']});
