@@ -201,6 +201,10 @@ const medAplica=id=>!!(DATA.medsync&&(DATA.medsync.provs||[]).includes(id));
 const conMed=(l,despues)=>{const i=l.findIndex(t=>t[0]===despues);return [...l.slice(0,i+1),['med',S.role==='emp'?'Medicamentos AMD':'Medicamentos'],...l.slice(i+1)]};
 const tabsMulti=()=>{const l=[...TABS.prov],i=l.findIndex(t=>t[0]==='rel');l.splice(i+1,0,['cas','Casos']);return l};
 const tabsNow=()=>{if(S.role==='emp')return conMed(TABS.emp,'cas');const p=P(S.prov);if(isRU(p))return TABS.ru;const l=isMulti(p)?tabsMulti():TABS.prov;return medAplica(S.prov)?conMed(l,'cob'):l};
+/* Aviso al proveedor, en todas las pestañas, si tiene documentos vencidos en su expediente. */
+function avisoVencidos(){if(!S.prov)return'';const l=expOf(S.prov).filter(r=>dst(r)==='vencido');if(!l.length)return'';
+ const nom=l.map(r=>docDef(r.doc).name||r.doc);
+ return `<div class="aibox warn" role="alert" style="margin-bottom:14px;display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap"><div style="flex:1;min-width:260px"><b>Tienes ${l.length} documento${l.length>1?'s':''} vencido${l.length>1?'s':''} en tu expediente.</b> Su vencimiento afecta tu rendimiento como proveedor y puedes ser suspendido hasta que lo${l.length>1?'s':''} actualices.<div class="small" style="margin-top:4px">${esc(nom.join(' · '))}</div></div>${S.tab!=='exp'?'<button class="btn pri" data-act="tab" data-v="exp">Actualizar documentos</button>':''}</div>`}
 function counts(){if(S.role==='prov')return{pag:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,cas:mine(S.cas).filter(c=>c.estado==='devuelto').length,min:mine(S.mins).filter(m=>!m.conforme).length,exp:expOf(S.prov).filter(r=>['rechazado','vencido','porvencer'].includes(dst(r))).length,rel:mine(S.rels).filter(r=>r.estado==='devuelta').length,fac:mine(S.sols).filter(s=>s.estado==='pendiente'||s.estado==='rechazada').length,nd:mine(S.nds).filter(n=>n.estado==='solicitada'||n.estado==='rechazada').length,inc:mine(S.incs).filter(i=>i.estado==='esperando').length};
  return{pag:S.sols.filter(s=>s.estado==='validada').length,cas:S.cas.filter(c=>['recibido','revision'].includes(c.estado)).length,exp:S.recs.filter(r=>r.rev==='pendiente').length,rel:S.rels.filter(r=>r.estado==='revision'||r.estado==='recibida').length,fac:S.sols.filter(s=>s.estado==='enviada').length,nd:S.nds.filter(n=>n.estado==='enviada').length,inc:S.incs.filter(i=>i.estado==='abierta').length}}
 
@@ -213,7 +217,7 @@ function render(){if(!ME)return;
  // En el validador no se vuelve a dibujar la vista: se perdería lo que el usuario tiene cargado en la herramienta.
  $('#view').classList.toggle('vwide',S.role==='emp'&&S.tab==='val');
  if(S.role==='emp'&&S.tab==='val'&&$('#valframe')&&VALPATH){save();return}
- $('#view').innerHTML=(S.role==='prov'?((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]||PVRU[S.tab]):(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab]))();save();
+ $('#view').innerHTML=S.role==='prov'?avisoVencidos()+((isRU(P(S.prov))&&PVRU[S.tab])||PV[S.tab]||PVRU[S.tab])():(EVPAG[S.tab]||EVRU[S.tab]||EV[S.tab])();save();
  if(S.tab==='fac')setTimeout(histFac,0);
  if(S.tab==='rel'||S.tab==='fac')setTimeout(facDrive,0);
  if(S.tab==='med')setTimeout(medView,0);
@@ -654,7 +658,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612211125';
+const VALV='202612211230';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
