@@ -261,11 +261,13 @@ function minutaGrupo(g){const m=g[0],ok=g.filter(x=>x.conforme),pend=g.filter(x=
 /* Envía el correo de una minuta a cada proveedor de la lista, uno por uno. */
 function mailBulk(lista){const ej=mailFor('minuta',lista[0]),sin=lista.filter(m=>!firstEmail(P(m.prov))),adj=adjDe('minuta',lista[0]);
  modal(`<form><h2 style="margin-bottom:6px">Enviar la minuta por correo</h2><p class="small">Se enviará un correo a <b>${lista.length-sin.length} proveedores</b>, cada uno con su nombre en el saludo.${sin.length?` ${sin.length} no tienen correo registrado: ${esc(sin.map(m=>P(m.prov).name).join(', '))}.`:''}</p>
- <label>Copia<input name="cc" value="${esc(S.cfg.cc||'')}"></label><label>Asunto<input name="subject" value="${esc(ej.subject)}" readonly></label><label>Ejemplo del mensaje<textarea rows="9" readonly>${esc(ej.body)}</textarea></label>
+ <label>Copia<input name="cc" value="${esc(S.cfg.cc||'')}"></label><label>Asunto<input name="subject" value="${esc(ej.subject)}" required></label><label>Mensaje (puedes editarlo)<textarea name="body" rows="11" required>${esc(ej.body)}</textarea></label><p class="small mut" style="margin:-4px 0 8px">Este es el mensaje de ${esc(P(lista[0].prov).name)}. Lo que cambies se envía a todos; el saludo con el nombre se ajusta solo a cada proveedor.</p>
  ${adj.length?`<div><b class="small">Adjuntos</b>${adj.map((a,i)=>`<label class="chk" style="margin:4px 0"><input type="checkbox" name="adj${i}" checked><span>📎 ${fileLink(a.name,a.path)}</span></label>`).join('')}</div>`:''}
  <div id="mailmsg" aria-live="polite"></div><div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button><button class="btn pri" type="submit" id="msend">Enviar a ${lista.length-sin.length}</button></div></form>`,async f=>{
  const fd0=new FormData(f),cc=fd0.get('cc'),ad=adj.filter((a,i)=>fd0.get('adj'+i)),msg=$('#mailmsg'),btn=$('#msend');btn.disabled=true;let ok=0;const err=[];
- for(const m of lista){const p=P(m.prov);if(!firstEmail(p))continue;const c=mailFor('minuta',m);msg.innerHTML=`<div class="aibox">Enviando ${ok+err.length+1} de ${lista.length-sin.length}…</div>`;
+ // El texto editado se usa para todos; solo se cambia el saludo («Buenos días, <nombre>:») por el de cada proveedor.
+ const saludo=p=>`Buenos días, ${p.contacto||p.name}:`,sal0=saludo(P(lista[0].prov)),asunto=String(fd0.get('subject')||ej.subject),cuerpo=String(fd0.get('body')||ej.body);
+ for(const m of lista){const p=P(m.prov);if(!firstEmail(p))continue;const c={...mailFor('minuta',m),subject:asunto,body:cuerpo.split(sal0).join(saludo(p))};msg.innerHTML=`<div class="aibox">Enviando ${ok+err.length+1} de ${lista.length-sin.length}…</div>`;
   try{await fn('correo',{to:c.to,cc,subject:c.subject,body:c.body,adj:ad});ok++;(m.mails=m.mails||[]).push({fecha:today(),asunto:c.subject,via:'correo'})}catch(e){err.push(p.name+' ('+e.message+')')}}
  save();msg.innerHTML=`<div class="aibox ${err.length?'warn':'ok'}">Enviados: ${ok}${ad.length?` con ${ad.length} adjunto(s)`:''}.${err.length?' No se pudieron enviar: '+esc(err.join('; ')):''}</div>`;btn.textContent='Listo'})}
 /* ---------- Pagos ---------- */
@@ -652,7 +654,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612181700';
+const VALV='202612211125';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
