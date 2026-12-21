@@ -100,6 +100,32 @@ const claseTag=c=>c?`<span class="pill ${c==='A'?'p-ok':c==='B'?'p-sl':'p-warn'}
 const statTag=s=>s?pill(s==='ACTIVO'?'Activo':s==='EN PROCESO'?'En proceso':s,s==='ACTIVO'?'p-ok':'p-warn'):'';
 function rankOf(p,e){e=e||last(p);if(!e)return null;if(e.rank)return e.rank;const same=S.provs.map(x=>(x.evals||[]).find(y=>y.per===e.per)).filter(x=>x&&x.nota!=null);return[1+same.filter(x=>x.nota>e.nota).length,same.length]}
 const areaRows=e=>e.areas.filter(a=>!/^Bono/.test(a.a)).map(a=>{const n=num(a.n);return `<div class="row"><span>${esc(a.a)}</span><div class="meter"><i style="width:${n?n/5*100:0}%;background:${noteColor(n)}"></i></div><b class="num">${esc(a.n)}</b></div>`}).join('');
+/* ---------- Certificado de logro: meses con nota global de 4 o más ("Bueno" o "Muy bueno") ---------- */
+const LOGRO=4;
+const logros=p=>(p.evals||[]).filter(e=>e.nota!=null&&+e.nota>=LOGRO).sort((a,b)=>claOrd(b.per).localeCompare(claOrd(a.per)));
+const MEDALLA=`<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><path d="M20 4h10l6 18h-10zM44 4H34l-6 18h10z" fill="#1f9fcf"/><circle cx="32" cy="40" r="19" fill="#e8661f"/><circle cx="32" cy="40" r="14" fill="none" stroke="#fff" stroke-width="2"/><path d="m32 30 3 6.2 6.8 1-4.9 4.8 1.2 6.8L32 45.6l-6.1 3.2 1.2-6.8-4.9-4.8 6.8-1z" fill="#fff"/></svg>`;
+function certCard(p,e){const r=rankOf(p,e);
+ return `<section class="panel" style="margin-top:18px;display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:linear-gradient(135deg,#fff7f1,#eaf2fa);border:1px solid #f3c7a8">
+ <div style="flex:0 0 auto">${MEDALLA}</div><div style="flex:1;min-width:240px"><div class="mut small">Certificado de logro · ${esc(e.per)}</div>
+ <h3 style="margin:4px 0 6px">¡Felicitaciones! Tu desempeño de ${esc(e.per.toLowerCase())} fue ${+e.nota>=4.5?'muy bueno':'bueno'}</h3>
+ <p class="small" style="margin:0">Nota global <b>${fmtN(e.nota)} / 5</b>${r?` · puesto ${r[0]} de ${r[1]}`:''}. Grupo Nueve Once reconoce tu compromiso con la red.</p></div>
+ <button class="btn pri" data-act="certPrint" data-per="${esc(e.per)}">Descargar certificado</button></section>`}
+function certVer(p,per){const e=(p.evals||[]).find(x=>x.per===per);if(!e||+e.nota<LOGRO)return;const r=rankOf(p,e),logo=(document.querySelector('.logo-fig')||{}).outerHTML||'';
+ const w=window.open('','_blank');if(!w){toast('Permite las ventanas emergentes para descargar el certificado');return}
+ w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Certificado de logro · ${esc(p.name)} · ${esc(e.per)}</title><style>
+ @page{size:A4 landscape;margin:0}*{box-sizing:border-box}body{margin:0;font-family:Calibri,'Segoe UI',Arial,sans-serif;color:#052651;background:#fff}
+ .c{width:297mm;height:210mm;padding:16mm;display:flex}.b{flex:1;border:3px solid #052651;outline:1px solid #e8661f;outline-offset:-10px;border-radius:6px;padding:16mm 20mm;display:flex;flex-direction:column;align-items:center;text-align:center;justify-content:space-between}
+ .logo{display:flex;align-items:center;gap:10px;font-size:22px;font-weight:700}.logo svg{width:44px;height:44px}h1{font-size:40px;margin:6px 0 0;letter-spacing:1px}h1 small{display:block;font-size:16px;color:#e8661f;letter-spacing:4px;font-weight:600;margin-bottom:6px}
+ .n{font-size:34px;font-weight:700;margin:6px 0}.t{font-size:17px;max-width:200mm;line-height:1.5;color:#121212}.k{display:flex;gap:26mm;margin-top:4mm}.k b{display:block;font-size:30px;color:#e8661f}.k span{font-size:13px;color:#56626b}
+ .f{display:flex;justify-content:space-between;width:100%;font-size:13px;color:#56626b;align-items:flex-end}.f .s{border-top:1px solid #052651;padding-top:4px;min-width:70mm;color:#052651}
+ @media screen{body{background:#eaf2fa}.c{margin:10px auto;background:#fff;box-shadow:0 2px 12px #0002}}</style></head><body><div class="c"><div class="b">
+ <div class="logo">${logo}<span>nueveonce</span></div>
+ <div><h1><small>CERTIFICADO DE LOGRO</small>Reconocimiento al desempeño</h1></div>
+ <div><div class="t">Grupo Nueve Once otorga el presente reconocimiento a</div><div class="n">${esc(p.name)}</div>
+ <div class="t">por su desempeño ${+e.nota>=4.5?'muy bueno':'bueno'} como proveedor de la red durante <b>${esc(e.per.toLowerCase())}</b>, según la evaluación mensual de disponibilidad, rapidez de respuesta, seguimiento, informes y cobertura.</div>
+ <div class="k" style="justify-content:center"><div><b>${fmtN(e.nota)} / 5</b><span>Nota global</span></div>${r?`<div><b>${r[0]} de ${r[1]}</b><span>Puesto en la red</span></div>`:''}${e.tipo||p.clase?`<div><b>Tipo ${esc(e.tipo||p.clase)}</b><span>Clasificación</span></div>`:''}</div></div>
+ <div class="f"><span>Emitido el ${fd(today())}</span>${MEDALLA}<span class="s">Coordinación de proveedores<br>Grupo Nueve Once</span></div>
+ </div></div><script>setTimeout(()=>print(),400)<\/script></body></html>`);w.document.close()}
 function evalDetail(p,e,emp){const r=rankOf(p,e),bono=e.areas.find(a=>/^Bono/.test(a.a));
  const L=(t,a)=>a&&a.length?`<div><h3 style="margin-bottom:6px">${t}</h3><ul class="ul">${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'';
  return `<div class="evhead"><div><div class="mut small">Evaluación de desempeño · ${esc(e.per)}</div><div class="score" style="color:${noteColor(e.nota)}">${fmtN(e.nota)}<span class="mut" style="font-size:18px"> / 5</span></div>
@@ -658,7 +684,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612211230';
+const VALV='202612211300';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -744,6 +770,7 @@ inicio(){const p=P(S.prov),e=last(p),c=p.clase,ex=expOf(S.prov),nx=ex.filter(r=>
   <div><h3 style="margin-bottom:14px">Calificación por área</h3>${e?`<div class="crit">${areaRows(e)}</div>
   ${(b=>b?`<p class="small" style="margin:12px 0 0"><b>${esc(b.a)}:</b> ${esc(b.n)} (${esc(b.lv)})</p>`:'')(e.areas.find(a=>/^Bono/.test(a.a)))}<p class="small mut" style="margin:12px 0 0">Escala de 1 (muy bajo) a 5 (muy bueno), con los mismos cortes para toda la red.</p>`
   :`<p class="mut">Todavía no tienes evaluaciones registradas. Cuando se publique la del mes, aquí verás tu nota por área.</p>`}</div></section>
+ ${(l=>l.length?certCard(p,l[0])+(l.length>1?`<p class="small" style="margin:8px 0 0"><b>Otros logros:</b> ${l.slice(1).map(x=>`<button class="btn" style="padding:4px 10px" data-act="certPrint" data-per="${esc(x.per)}">${esc(x.per)} · ${fmtN(x.nota)}</button>`).join(' ')}</p>`:''):'')(logros(p))}
  <div class="grid2">${cobPanel(p,false)}</div>
  <div class="grid2"><div class="panel"><h3>Requiere tu atención</h3>${todo.length?`<ul class="list">${todo.map(([t,tab])=>`<li><span>${esc(t)}</span><button class="btn" data-act="tab" data-v="${tab}">Ir</button></li>`).join('')}</ul>`:`<p class="mut">No tienes trámites pendientes.</p>`}</div>
  <div class="panel"><h3>Mi expediente</h3><div style="margin-top:10px">${semTag(p)||'<span class="mut small">Sin semáforo en Drive</span>'}</div><p style="margin:10px 0 0"><b>${ok} de ${ex.length} documentos al día</b> (${pct} %)${recsOf(S.prov).length?'':drvOK(S.prov)?' · <span class="mut">completo según la carpeta en Drive</span>':' · <span class="mut">expediente no registrado en el Excel</span>'}</p><div class="prog"><i style="width:${pct}%"></i></div>
@@ -878,7 +905,7 @@ function claRows(){const l=claFiltrada();if(!l.length)return `<tr><td colspan="$
  <td data-l="Puesto"><b>${r?r[0]:'—'}</b>${r?`<span class="mut small"> de ${r[1]}</span>`:''}</td>
  <td data-l="Proveedor"><b>${esc(p.name)}</b><div class="mut small">${esc(p.id)} · ${esc(p.estado||'')}</div></td>
  <td data-l="Tipo">${claseTag(tipo)}</td>
- <td data-l="Nota"><b style="font-size:18px;color:${noteColor(e.nota)}">${fmtN(e.nota)}</b><span class="mut"> / 5</span>${bono?`<div class="small p-ok">bono ${esc(bono.n)}</div>`:''}</td>
+ <td data-l="Nota"><b style="font-size:18px;color:${noteColor(e.nota)}">${fmtN(e.nota)}</b><span class="mut"> / 5</span>${bono?`<div class="small p-ok">bono ${esc(bono.n)}</div>`:''}${+e.nota>=LOGRO?`<div class="small" style="color:var(--acc,#e8661f)">Certificado de logro</div>`:''}</td>
  <td data-l="Variación">${claVar(e.nota,ant)}${evo.length>1?`<div class="mut small">${evo.map(fmtN).join(' → ')}</div>`:''}</td>
  ${CLA_AREAS.map(([a,c])=>{const n=claArea(e,a);return `<td data-l="${esc(c)}" style="text-align:center">${n==null?'<span class="mut">—</span>':`<b style="color:${noteColor(n)}">${fmtN(n)}</b>`}</td>`}).join('')}
  <td><button class="btn" data-act="verEvalMes" data-id="${esc(p.id)}" data-per="${esc(e.per)}">Ver</button></td></tr>`}).join('')}
@@ -1059,6 +1086,7 @@ borrar(e){if(S.role!=='emp')return;const k=e.dataset.k,g=e.dataset.g,lista=g?S[k
   if(bloqueo)return;if(k==='pags')lista.forEach(g=>pagSols(g).forEach(x=>{const n=ndDe(x);if(n&&['solicitada','rechazada'].includes(n.estado))S.nds.splice(S.nds.indexOf(n),1);x.estado='validada';delete x.pago}));if(k==='sols')lista.forEach(x=>{S.nds=S.nds.filter(n=>!(x.fac&&n.prov===x.prov&&n.fac===x.fac.num&&n.estado==='solicitada'))});
   const ids=new Set(lista.map(x=>x.id));S[k]=S[k].filter(x=>!ids.has(x.id));close();render();toast(g?`Minuta eliminada para ${lista.length} proveedores`:'Eliminado')})},
 ffil(e){S.ff=e.dataset.v;render()},
+certPrint(e){certVer(P(S.role==='prov'?S.prov:e.dataset.id),e.dataset.per)},
 verEvalMes(e){const p=P(e.dataset.id),ev=(p.evals||[]).find(x=>x.per===e.dataset.per)||last(p);
  modal(`<div class="mut small">${esc(p.id)} · ${claseTag(ev.tipo||p.clase)}</div><h2 style="margin:6px 0 14px">${esc(p.name)}</h2>${evalDetail(p,ev,true)}<div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div>`,null,true)},
 claXls(){(async()=>{try{await loadXLSX();const l=claFiltrada(),cols=['Puesto','Código','Proveedor','Estado','Tipo','Nota','Nota mes anterior','Variación',...CLA_AREAS.map(x=>x[0]),'Bono'];
