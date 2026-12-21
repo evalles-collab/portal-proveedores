@@ -222,7 +222,7 @@ const fileOK=f=>f&&f.size>0;
 
 const TABS={prov:[['inicio','Mi área'],['exp','Expediente'],['cob','Zonas de cobertura'],['rel','Relaciones de servicio'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
  ru:[['inicio','Mi área'],['exp','Expediente'],['cas','Casos'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['min','Minutas'],['inc','Incidencias']],
- emp:[['res','Bandeja'],['prv','Proveedores'],['cla','Clasificación'],['cob','Zonas de cobertura'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
+ emp:[['res','Bandeja'],['prv','Proveedores'],['cla','Clasificación'],['cob','Zonas de cobertura'],['exp','Expedientes'],['rel','Relaciones'],['val','Validador'],['cas','Casos'],['min','Minutas'],['fac','Facturas'],['pag','Pagos'],['plan','Planificación de pago'],['nd','Notas de débito'],['inc','Incidencias'],['acc','Accesos']]};
 const medAplica=id=>!!(DATA.medsync&&(DATA.medsync.provs||[]).includes(id));
 const conMed=(l,despues)=>{const i=l.findIndex(t=>t[0]===despues);return [...l.slice(0,i+1),['med',S.role==='emp'?'Medicamentos AMD':'Medicamentos'],...l.slice(i+1)]};
 const tabsMulti=()=>{const l=[...TABS.prov],i=l.findIndex(t=>t[0]==='rel');l.splice(i+1,0,['cas','Casos']);return l};
@@ -684,7 +684,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612211420';
+const VALV='202612211600';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -880,6 +880,109 @@ inc(){const l=incList(S.incs),t=today();
  ${l.length?`<div class="scroll"><table class="stack"><thead><tr><th>N.º</th><th>Proveedor</th><th>Asunto</th><th>Prioridad</th><th>Responsable</th><th class="num">Días</th><th>Estado</th><th></th></tr></thead><tbody>
  ${l.map(x=>`<tr><td><b>${esc(x.id)}</b><div class="mut small">${x.origen==='prov'?'Del proveedor':'Interna'}${ejTag(x)}</div></td><td>${provCell(x.prov)}</td><td>${esc(x.asunto)}<div class="mut small">${esc(x.cat)}${x.ref?' · '+esc(x.ref):''}</div></td><td>${prio(x.prio)}</td><td class="small">${esc(x.resp)}</td><td class="num">${days(x.fecha,x.cierre||t)}</td><td>${pill(...IST[x.estado])}</td><td><button class="btn" data-act="viewInc" data-id="${esc(x.id)}">Abrir</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">No hay incidencias en este filtro.</div>`}`}
 };
+/* ---------- Planificación de pago (equipo interno) ----------
+   Se sube el Excel de pagos de la semana (exportado de Odoo: Número, Nombre del contacto…, Fecha de la factura,
+   Referencia, Total en moneda firmado, Etiquetas De Contacto), se indica la fecha y la tasa BCV del pago y el portal
+   calcula por factura: Bs a pagar = USD × tasa del pago y nota de débito = USD × (tasa del pago − tasa BCV del día de
+   emisión). Se guarda en privado id «planpago» (solo equipo). Desde aquí: Excel con el cálculo, solicitar las notas de
+   débito en el portal (quedan «solicitadas» para que el proveedor las cargue) y correo editable a cada proveedor. */
+let PLAN=null,PLANLOAD=false;
+const plN=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+const PLSTOP=new Set(['DE','LA','EL','Y','LOS','LAS','DEL','SC','SA','CA','COMPANIA','ANONIMA','CLINICA','CLINICO','CENTRO','MEDICO','MEDICA','MEDICOS','POLICLINICA','UNIDAD','GRUPO','SERVICIO','SERVICIOS','INVERSIONES','AMBULANCIA','AMBULANCIAS','CORPORACION','HOLDING','ESPECIALIDADES','ATENCION']);
+const plW=t=>new Set(plN(t).replace(/\b([A-Z0-9])(?: ([A-Z0-9])\b)+/g,m=>m.replace(/ /g,'')).split(' ').filter(w=>w.length>1&&!PLSTOP.has(w)));
+// Nombres de contabilidad (Odoo) que no salen en el historial con su proveedor: clínicas de la red y errores de tipeo.
+const PL_ALIAS={'CENTRO CLINICO LOS CEDROS C A':'PROV-071','CENTRO POLIESPECIALISTICO DAY HOSPITAL C A':'PROV-089','CLINICA CALICANTO C A':'PROV-087','CLINICA DE ESPECIALIDADES MEDICAS LOS LLANOS C A':'PROV-070','CLINICA LOS COLORADOS C A':'PROV-086','I D B MED C A':'PROV-078','INVERSIONES MDICALCLIN C A':'PROV-010','POLICLINICA DEL ZULIANO C A':'PROV-066','POLICLINICA PARAGUANA C A':'PROV-081'};
+function plProv(nombre,num){const n=plN(nombre),al=(PLAN&&PLAN.alias)||{};if(al[n])return al[n];if(PL_ALIAS[n]&&P(PL_ALIAS[n]))return PL_ALIAS[n];
+ if(FH){const h=FH.find(x=>x.prov_id&&String(x.data.num)===String(num)&&plN(x.data.nombre)===n)||FH.find(x=>x.prov_id&&plN(x.data.nombre)===n);if(h)return h.prov_id}
+ if(typeof FH_ALIAS!=='undefined'&&FH_ALIAS[nombre])return FH_ALIAS[nombre];
+ // Todas las palabras propias de un nombre deben estar en el otro (sin las genéricas), y un solo proveedor puede cumplirlo.
+ const a=plW(nombre);if(!a.size)return '';const ok=S.provs.map(p=>({id:p.id,b:plW(p.name)})).filter(({b})=>b.size&&(([...a].every(x=>b.has(x)))||([...b].every(x=>a.has(x))))&&[...a].filter(x=>b.has(x)).join('').length>=3);
+ if(ok.length===1)return ok[0].id;const ex=ok.filter(({b})=>b.size===a.size);return ex.length===1?ex[0].id:''}
+const plTe=f=>{const s=S.sols.find(x=>x.prov===f.prov&&x.fac&&String(x.fac.num)===String(f.num));if(s)return teDe(s);const r=rateOn(f.femi);return r?r4(r.v):0};
+const plCalc=f=>{const tp=r4(PLAN.tasa||0),te=f.te||0,usd=+f.usd||0;return{te,bsPago:Math.round(usd*tp*100)/100,nd:tp&&te?Math.max(0,Math.round(usd*(tp-te)*100)/100):0}};
+async function plGuardar(){if(!PLAN)return;try{const {error}=await SB.from('privado').upsert([{id:'planpago',data:PLAN}]);if(error)throw error}catch(e){toast('No se pudo guardar la planificación: '+(e.message||e))}}
+const plGuardarYa=()=>{clearTimeout(plGuardarYa.t);plGuardarYa.t=setTimeout(plGuardar,600)};
+async function plCargar(){if(PLANLOAD)return;PLANLOAD=true;try{PLAN=await valPriv('planpago')||null}catch(e){PLAN=null}
+ if(!FH){try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('facturas_hist').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}FH=l}catch(e){}}
+ const v=$('#planbox');if(v)v.innerHTML=planHTML()}
+async function plImportar(file){const msg=$('#planmsg');if(msg)msg.innerHTML='<div class="aibox">Leyendo el Excel…</div>';
+ try{await loadXLSX();const wb=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true});const ws=wb.Sheets[wb.SheetNames[0]],rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null});
+  const hi=rows.findIndex(r=>r&&r.some(c=>/^n[uú]mero$/i.test(String(c||'').trim())));if(hi<0)throw new Error('no encontré la columna «Número»');
+  const H=rows[hi].map(c=>plN(c)),col=(...re)=>H.findIndex(h=>re.some(r=>r.test(h)));
+  const cN=col(/^NUMERO$/),cP=col(/NOMBRE DEL CONTACTO/,/^PROVEEDOR/,/CONTACTO/),cF=col(/^FECHA DE LA FACTURA/,/^FECHA FACTURA/,/^FECHA$/),cR=col(/^REFERENCIA/),cU=col(/TOTAL EN MONEDA/,/^TOTAL FIRMADO/,/^TOTAL/,/IMPORTE/),cT=col(/ETIQUETA/);
+  if(cP<0||cU<0||cF<0)throw new Error('faltan columnas: proveedor, fecha de la factura o total');
+  const fecha=v=>{if(v instanceof Date)return new Date(v.getTime()-v.getTimezoneOffset()*6e4).toISOString().slice(0,10);if(typeof v==='number')return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);const m=String(v||'').match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);return m?`${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`:String(v||'').slice(0,10)};
+  const filas=[];for(const r of rows.slice(hi+1)){if(!r||r[cP]==null||r[cU]==null)continue;const usd=Math.abs(+String(r[cU]).replace(/[^\d.\-]/g,''));if(!(usd>0))continue;
+   const f={num:String(r[cN]??'').trim(),nombre:String(r[cP]).trim(),femi:fecha(r[cF]),ref:cR>=0?String(r[cR]||''):'',tag:cT>=0?String(r[cT]||''):'',usd:Math.round(usd*100)/100,inc:true};filas.push(f)}
+  if(!filas.length)throw new Error('el Excel no trae facturas con monto');
+  const lr=RK.length?{d:RK[RK.length-1],v:DATA.rates[RK[RK.length-1]]}:null;
+  PLAN={archivo:file.name,cargado:today(),fecha:(PLAN&&PLAN.fecha)||today(),tasa:(PLAN&&PLAN.tasa)||(lr&&lr.d===today()?r4(lr.v):''),alias:(PLAN&&PLAN.alias)||{},filas,enviados:{}};
+  for(const f of PLAN.filas){f.prov=plProv(f.nombre,f.num);f.te=plTe(f)}
+  await plGuardar();$('#planbox').innerHTML=planHTML();toast(`${filas.length} facturas cargadas`)}
+ catch(e){if(msg)msg.innerHTML=`<div class="aibox warn">No se pudo leer el Excel: ${esc(e.message||String(e))}.</div>`}}
+function plGrupos(){const g=new Map();for(const [i,f] of PLAN.filas.entries()){const k=f.prov||'?'+plN(f.nombre);if(!g.has(k))g.set(k,{prov:f.prov,nombre:f.nombre,filas:[]});g.get(k).filas.push([i,f])}
+ return [...g.values()].sort((a,b)=>String(a.prov?P(a.prov).name:a.nombre).localeCompare(String(b.prov?P(b.prov).name:b.nombre),'es'))}
+function planHTML(){if(!PLANLOAD)return '<p class="mut">Cargando…</p>';
+ const up=`<label class="btn ${PLAN?'':'pri'}" style="cursor:pointer">${PLAN?'Subir otro Excel':'Subir Excel de pagos'}<input type="file" accept=".xlsx,.xls,.csv" data-planimp hidden></label>`;
+ if(!PLAN)return `<div class="panel"><p>Sube el Excel de pagos de la semana tal como sale de contabilidad (columnas Número, Nombre del contacto, Fecha de la factura, Referencia y Total en moneda).</p><div class="btns">${up}</div><div id="planmsg"></div></div>`;
+ const tp=r4(PLAN.tasa||0),inc=PLAN.filas.filter(f=>f.inc),sum=k=>inc.reduce((t,f)=>t+plCalc(f)[k],0),usd=inc.reduce((t,f)=>t+(+f.usd),0),nd=sum('nd'),gs=plGrupos(),sinP=gs.filter(g=>!g.prov),sinTe=inc.filter(f=>!f.te).length;
+ const provOpts=sel=>`<option value="">Elegir proveedor…</option>${[...S.provs].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(p=>`<option value="${esc(p.id)}" ${p.id===sel?'selected':''}>${esc(p.name)}</option>`).join('')}`;
+ return `<div class="panel" style="margin-bottom:16px"><div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end">
+ <label style="min-width:170px">Fecha de pago<input type="date" data-plan="fecha" value="${esc(PLAN.fecha||'')}"></label>
+ <label style="min-width:200px">Tasa BCV del pago (4 decimales)<input type="number" step="0.0001" min="0" data-plan="tasa" value="${PLAN.tasa?r4(PLAN.tasa).toFixed(4):''}" placeholder="Ej.: 280,1234"></label>
+ <div class="btns" style="margin-left:auto">${up}<button class="btn" data-act="planXls" ${tp?'':'disabled'}>Descargar Excel</button><button class="btn" data-act="planNd" ${tp?'':'disabled'}>Solicitar notas de débito</button><button class="btn pri" data-act="planMail" ${tp?'':'disabled'}>Enviar correos</button></div></div>
+ <p class="small mut" style="margin:8px 0 0">Archivo: ${esc(PLAN.archivo)} · cargado el ${fd(PLAN.cargado)}. ${tp?'':'<b>Coloca la tasa BCV del pago para calcular.</b>'} La tasa de emisión es la BCV registrada para la fecha de cada factura (la del portal si la factura se cargó allí).</p><div id="planmsg"></div></div>
+ <div style="display:flex;gap:12px;flex-wrap:wrap;margin:0 0 16px">
+ <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Facturas a pagar</div><b style="font-size:22px">${inc.length}</b><span class="mut"> de ${PLAN.filas.length}</span><div class="mut small">${gs.length} proveedores</div></div>
+ <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Total en dólares</div><b style="font-size:22px">${money(usd)}</b></div>
+ <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Total a pagar en bolívares</div><b style="font-size:22px">${tp?bs(sum('bsPago')):'—'}</b>${tp?`<div class="mut small">a ${nf(tp,4)}</div>`:''}</div>
+ <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Notas de débito</div><b style="font-size:22px;color:var(--acc,#e8661f)">${tp?bs(nd):'—'}</b>${tp?`<div class="mut small">${inc.filter(f=>plCalc(f).nd>0).length} facturas con diferencial</div>`:''}</div></div>
+ ${sinP.length?`<div class="aibox warn" style="margin-bottom:12px">${sinP.length} nombre(s) del Excel sin proveedor en el portal: elígelo en la tabla (queda recordado). Sin proveedor no se le puede enviar correo ni solicitar la nota de débito.</div>`:''}
+ ${sinTe?`<div class="aibox warn" style="margin-bottom:12px">${sinTe} factura(s) sin tasa BCV registrada para su fecha de emisión: no se calcula su nota de débito.</div>`:''}
+ <div class="scroll"><table class="stack"><thead><tr><th></th><th>Factura</th><th>Emisión</th><th>Concepto</th><th class="num">USD</th><th class="num">Tasa emisión</th><th class="num">Bs a pagar</th><th class="num">Nota de débito</th></tr></thead><tbody>
+ ${gs.map(g=>{const p=g.prov?P(g.prov):null,l=g.filas,ti=l.filter(([,f])=>f.inc),env=g.prov&&PLAN.enviados&&PLAN.enviados[g.prov];
+  return `<tr style="background:var(--pan,#eaf2fa)"><td colspan="8"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${p?esc(p.name):esc(g.nombre)}</b>${p&&plN(p.name)!==plN(g.nombre)?`<span class="mut small">(${esc(g.nombre)})</span>`:''}
+  ${p?(firstEmail(p)?`<span class="mut small">${esc(firstEmail(p))}</span>`:'<span class="small p-bad">sin correo</span>'):`<select data-planprov="${esc(plN(g.nombre))}" aria-label="Proveedor de ${esc(g.nombre)}">${provOpts('')}</select>`}
+  ${env?`<span class="small p-ok">Correo enviado ${fd(env)}</span>`:''}<span class="small" style="margin-left:auto">${money(ti.reduce((t,[,f])=>t+(+f.usd),0))}${tp?` · ${bs(ti.reduce((t,[,f])=>t+plCalc(f).bsPago,0))} · ND <b>${bs(ti.reduce((t,[,f])=>t+plCalc(f).nd,0))}</b>`:''}</span></div></td></tr>
+  ${l.map(([i,f])=>{const c=plCalc(f),n=g.prov&&S.nds.find(x=>x.prov===g.prov&&String(x.fac)===String(f.num));return `<tr style="${f.inc?'':'opacity:.5'}"><td><input type="checkbox" data-planinc="${i}" ${f.inc?'checked':''} aria-label="Incluir factura ${esc(f.num)}"></td>
+  <td data-l="Factura"><b>${esc(f.num)}</b>${f.tag?`<div class="mut small">${esc(f.tag)}</div>`:''}</td><td data-l="Emisión">${fd(f.femi)}</td><td data-l="Concepto" class="small">${esc(f.ref)}</td>
+  <td data-l="USD" class="num">${money(f.usd)}</td><td data-l="Tasa emisión" class="num">${f.te?nf(f.te,4):'<span class="p-bad small">sin tasa</span>'}</td>
+  <td data-l="Bs a pagar" class="num">${tp?bs(c.bsPago):'—'}</td><td data-l="Nota de débito" class="num"><b>${tp&&f.te?bs(c.nd):'—'}</b>${n?`<div class="small mut">${esc((NST[n.estado]||[n.estado])[0]||n.estado)}</div>`:''}</td></tr>`}).join('')}`}).join('')}
+ </tbody></table></div>
+ <p class="small mut" style="margin-top:8px">Nota de débito = USD × (tasa BCV del pago − tasa BCV del día de emisión). Si la tasa del pago es menor o igual, no corresponde nota de débito.</p>`}
+function plTexto(g){const p=P(g.prov),tp=r4(PLAN.tasa),l=g.filas.map(([,f])=>f).filter(f=>f.inc),nd=l.reduce((t,f)=>t+plCalc(f).nd,0);
+ const det=l.map(f=>{const c=plCalc(f);return `• Factura ${f.num} (emitida el ${fd(f.femi)}): ${money(f.usd)} → ${bs(c.bsPago)}${c.nd>0?` · nota de débito ${bs(c.nd)} (tasa de emisión ${nf(f.te,4)})`:''}`}).join('\n');
+ return {saludo:`Buenos días, ${p.contacto||p.name}:`,det:`${det}\n\nTotal: ${money(l.reduce((t,f)=>t+(+f.usd),0))} · ${bs(l.reduce((t,f)=>t+plCalc(f).bsPago,0))} a tasa BCV ${nf(tp,4)}.`+(nd>0?`\n\nNota de débito a emitir por el diferencial cambiario: ${bs(nd)}${l.filter(f=>plCalc(f).nd>0).length>1?' (una por cada factura indicada arriba)':''}. Emítala a nombre de ${S.cfg.razon||'GRUPO NUEVE ONCE, C.A.'}${S.cfg.rif?' (RIF '+S.cfg.rif+')':''} y cárguela en el portal de proveedores, en Notas de débito.`:'\n\nEn este pago no corresponde nota de débito.'),n:l.length,nd}}
+function plMail(){const tp=r4(PLAN.tasa);if(!tp){toast('Coloca la tasa BCV del pago');return}
+ const gs=plGrupos().filter(g=>g.prov&&g.filas.some(([,f])=>f.inc)),con=gs.filter(g=>firstEmail(P(g.prov))),sin=gs.filter(g=>!firstEmail(P(g.prov)));if(!con.length){toast('No hay proveedores con correo en esta planificación');return}
+ const ej=plTexto(con[0]),pre=`Le informamos el pago programado para el ${fd(PLAN.fecha)} de las siguientes facturas:`,pos=`Cualquier duda, puede responder este correo.\n\nSaludos,\n${S.cfg.firma||'Coordinación de proveedores'}`;
+ modal(`<form><h2 style="margin-bottom:6px">Correo a los proveedores</h2><p class="small">Se enviará un correo a <b>${con.length} proveedor${con.length>1?'es':''}</b>, cada uno con sus facturas, el monto en bolívares y su nota de débito.${sin.length?` Sin correo registrado: ${esc(sin.map(g=>P(g.prov).name).join(', '))}.`:''}</p>
+ <label>Copia<input name="cc" value="${esc(S.cfg.cc||'')}"></label><label>Asunto<input name="subject" required value="${esc(`Pago programado ${fd(PLAN.fecha)} y nota de débito`)}"></label>
+ <label>Texto antes del detalle (puedes editarlo)<textarea name="pre" rows="3">${esc(pre)}</textarea></label><label>Texto después del detalle (puedes editarlo)<textarea name="pos" rows="4">${esc(pos)}</textarea></label>
+ <label>Así le llega a ${esc(P(con[0].prov).name)}<textarea rows="12" readonly id="plprev">${esc(`${ej.saludo}\n\n${pre}\n\n${ej.det}\n\n${pos}`)}</textarea></label>
+ <div id="mailmsg" aria-live="polite"></div><div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button><button class="btn pri" type="submit" id="msend">Enviar a ${con.length}</button></div></form>`,async f=>{
+  const d=new FormData(f),msg=$('#mailmsg'),btn=$('#msend');btn.disabled=true;let ok=0;const err=[];
+  for(const g of con){const p=P(g.prov),t=plTexto(g);msg.innerHTML=`<div class="aibox">Enviando ${ok+err.length+1} de ${con.length}…</div>`;
+   try{await fn('correo',{to:firstEmail(p),cc:d.get('cc'),subject:d.get('subject'),body:`${t.saludo}\n\n${d.get('pre')}\n\n${t.det}\n\n${d.get('pos')}`});ok++;PLAN.enviados[g.prov]=today()}catch(e){err.push(p.name+' ('+e.message+')')}}
+  await plGuardar();msg.innerHTML=`<div class="aibox ${err.length?'warn':'ok'}">Enviados: ${ok}.${err.length?' No se pudieron enviar: '+esc(err.join('; ')):''}</div>`;btn.textContent='Listo';const v=$('#planbox');if(v)v.innerHTML=planHTML()});
+ const f=$('#modal form'),upd=()=>{const t=plTexto(con[0]);$('#plprev').value=`${t.saludo}\n\n${f.pre.value}\n\n${t.det}\n\n${f.pos.value}`};f.pre.addEventListener('input',upd);f.pos.addEventListener('input',upd)}
+function plNd(){const tp=r4(PLAN.tasa);if(!tp){toast('Coloca la tasa BCV del pago');return}
+ const l=PLAN.filas.filter(f=>f.inc&&f.prov&&plCalc(f).nd>0),ya=l.filter(f=>{const n=S.nds.find(x=>x.prov===f.prov&&String(x.fac)===String(f.num));return n&&!['solicitada','rechazada'].includes(n.estado)});
+ const nuevas=l.filter(f=>!ya.includes(f));if(!nuevas.length){toast(l.length?'Esas notas de débito ya fueron cargadas por los proveedores':'No hay notas de débito que solicitar');return}
+ modal(`<form><h2 style="margin-bottom:6px">Solicitar notas de débito</h2><p>Se crearán <b>${nuevas.length} solicitudes de nota de débito</b> por un total de <b>${bs(nuevas.reduce((t,f)=>t+plCalc(f).nd,0))}</b>. Cada proveedor las verá en su pestaña Notas de débito con el monto exacto que debe emitir.${ya.length?` ${ya.length} ya estaban cargadas y no se tocan.`:''}</p>
+ <div class="foot"><button type="button" class="btn" data-act="close">Cancelar</button><button class="btn pri" type="submit">Solicitar ${nuevas.length}</button></div></form>`,()=>{
+  for(const f of nuevas){const c=plCalc(f),prev=S.nds.find(x=>x.prov===f.prov&&String(x.fac)===String(f.num)),nd={id:prev?prev.id:'ND-'+f.num,prov:f.prov,fac:f.num,usd:+f.usd,femi:f.femi,te:f.te,fpag:PLAN.fecha,tp,bs:c.nd,estado:'solicitada',num:'',ctrl:'',frec:'',plan:PLAN.archivo};if(prev)Object.assign(prev,nd);else S.nds.push(nd)}
+  save();close();toast(`${nuevas.length} notas de débito solicitadas`);const v=$('#planbox');if(v)v.innerHTML=planHTML()})}
+async function plXls(){await loadXLSX();const tp=r4(PLAN.tasa),cols=['Proveedor','Nombre en el Excel','Factura','Fecha de emisión','Concepto','USD','Tasa emisión','Fecha de pago','Tasa pago','Bs a pagar','Nota de débito (Bs)','Correo'];
+ const rows=plGrupos().flatMap(g=>g.filas.filter(([,f])=>f.inc).map(([,f])=>{const c=plCalc(f),p=g.prov?P(g.prov):null;return [p?p.name:'(sin proveedor)',f.nombre,f.num,f.femi,f.ref,+f.usd,f.te||'',PLAN.fecha,tp,c.bsPago,c.nd,p?firstEmail(p):'']}));
+ const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:/Proveedor|Nombre|Concepto/.test(c)?34:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Planificación');XLSX.writeFile(wb,`planificacion_pago_${PLAN.fecha}.xlsx`)}
+document.addEventListener('change',ev=>{const t=ev.target;if(!t.matches)return;
+ if(t.matches('[data-planimp]')&&t.files&&t.files[0]){const f=t.files[0];t.value='';plImportar(f)}
+ else if(t.matches('[data-plan]')&&PLAN){PLAN[t.dataset.plan]=t.dataset.plan==='tasa'?r4(t.value||0):t.value;if(t.dataset.plan==='fecha'&&!PLAN.tasa&&DATA.rates[t.value])PLAN.tasa=r4(DATA.rates[t.value]);plGuardarYa();$('#planbox').innerHTML=planHTML()}
+ else if(t.matches('[data-planinc]')&&PLAN){PLAN.filas[+t.dataset.planinc].inc=t.checked;plGuardarYa();$('#planbox').innerHTML=planHTML()}
+ else if(t.matches('[data-planprov]')&&PLAN&&t.value){const k=t.dataset.planprov;PLAN.alias[k]=t.value;for(const f of PLAN.filas)if(plN(f.nombre)===k){f.prov=t.value;f.te=plTe(f)}plGuardar();$('#planbox').innerHTML=planHTML()}});
+EV.plan=function(){setTimeout(()=>{PLANLOAD?($('#planbox').innerHTML=planHTML()):plCargar()},0);
+ return `<div class="head"><div><h2>Planificación de pago</h2><p class="mut small" style="margin:6px 0 0">Sube el Excel de pagos de la semana, coloca la tasa BCV del pago y el portal calcula lo que corresponde a cada proveedor y su nota de débito. Luego puedes solicitar las notas de débito en el portal y enviar el correo a cada proveedor.</p></div></div><div id="planbox"><p class="mut">Cargando…</p></div>`};
 /* ---------- Mapa de cobertura (municipios de Venezuela) ----------
    Base: catalogo.mapave (geoBoundaries, ODbL; «Municipios de Venezuela», C. E. Porto Tapiquén 2015), ya proyectada a
    SVG {w,h,m:[[estado,municipio,path,cx,cy]],e:[[estado,path,cx,cy]]}. Se carga solo al abrir la pestaña.
@@ -1127,6 +1230,7 @@ ffil(e){S.ff=e.dataset.v;render()},
 certPrint(e){certVer(P(S.role==='prov'?S.prov:e.dataset.id),e.dataset.per)},
 verEvalMes(e){const p=P(e.dataset.id),ev=(p.evals||[]).find(x=>x.per===e.dataset.per)||last(p);
  modal(`<div class="mut small">${esc(p.id)} · ${claseTag(ev.tipo||p.clase)}</div><h2 style="margin:6px 0 14px">${esc(p.name)}</h2>${evalDetail(p,ev,true)}<div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div>`,null,true)},
+planXls(){plXls().catch(e=>toast('No se pudo crear el Excel: '+(e.message||e)))},planNd(){plNd()},planMail(){plMail()},
 claXls(){(async()=>{try{await loadXLSX();const l=claFiltrada(),cols=['Puesto','Código','Proveedor','Estado','Tipo','Nota','Nota mes anterior','Variación',...CLA_AREAS.map(x=>x[0]),'Bono'];
  const rows=l.map(({p,e,r,ant,tipo})=>{const b=(e.areas||[]).find(a=>/^Bono/.test(a.a));return[r?r[0]:'',p.id,p.name,p.estado||'',tipo,e.nota,ant==null?'':ant,ant==null?'':Math.round((e.nota-ant)*10)/10,...CLA_AREAS.map(([a])=>claArea(e,a)??''),b?b.n:'']});
  const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:c==='Proveedor'?36:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Clasificación');XLSX.writeFile(wb,`clasificacion_${claOrd(S.clm)}_${today()}.xlsx`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}})()},
