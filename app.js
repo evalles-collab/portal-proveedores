@@ -45,7 +45,7 @@ async function start(){screen('loading');$('#loadmsg').textContent='Cargando tus
 async function fetchAll(t){let out=[],from=0;for(;;){const {data,error}=await SB.from(t).select('id,data').range(from,from+999);if(error)throw error;out=out.concat(data);if(data.length<1000)break;from+=1000}return out}
 async function loadAll(){const res=await Promise.all(Object.entries(TBL).map(async([k,t])=>[k,await fetchAll(t)]));synced={};
  for(const [k,rows] of res){S[k]=rows.map(r=>{const d=r.data||{};if(k==='recs'&&!d.uid)d.uid=r.id;if(k==='provs'){d.evals=d.evals||[];d.sem=d.sem||[]}if(k==='rels')d.casos=d.casos||[];return d});synced[k]=Object.fromEntries(rows.map((r,i)=>[r.id,JSON.stringify(S[k][i])]))}
- const {data:cat,error}=await SB.from('catalogo').select('*');if(error)throw error;
+ const {data:cat,error}=await SB.from('catalogo').select('*').neq('id','mapave');if(error)throw error;
  for(const c of cat||[]){if(c.id==='docs')DATA.docs=c.data;if(c.id==='tasas')DATA.rates=c.data;if(c.id==='cfg')S.cfg=c.data;if(c.id==='cobsync')DATA.cobsync=c.data;if(c.id==='expsync')DATA.expsync=c.data;if(c.id==='medsync')DATA.medsync=c.data}
  RK=Object.keys(DATA.rates).sort();catSynced=JSON.stringify({cfg:S.cfg,rates:DATA.rates})}
 function setSync(st,msg){const el=$('#sync');if(!el)return;el.dataset.st=st;el.textContent=st==='saving'?'Guardando…':st==='err'?'Error al guardar':'Guardado';el.title=msg||''}
@@ -684,7 +684,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612211300';
+const VALV='202612211420';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -880,12 +880,50 @@ inc(){const l=incList(S.incs),t=today();
  ${l.length?`<div class="scroll"><table class="stack"><thead><tr><th>N.º</th><th>Proveedor</th><th>Asunto</th><th>Prioridad</th><th>Responsable</th><th class="num">Días</th><th>Estado</th><th></th></tr></thead><tbody>
  ${l.map(x=>`<tr><td><b>${esc(x.id)}</b><div class="mut small">${x.origen==='prov'?'Del proveedor':'Interna'}${ejTag(x)}</div></td><td>${provCell(x.prov)}</td><td>${esc(x.asunto)}<div class="mut small">${esc(x.cat)}${x.ref?' · '+esc(x.ref):''}</div></td><td>${prio(x.prio)}</td><td class="small">${esc(x.resp)}</td><td class="num">${days(x.fecha,x.cierre||t)}</td><td>${pill(...IST[x.estado])}</td><td><button class="btn" data-act="viewInc" data-id="${esc(x.id)}">Abrir</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">No hay incidencias en este filtro.</div>`}`}
 };
-EV.cob=function(){const l=cobProvs(),n=k=>l.filter(p=>cobSt(p)===k).length,est=[...new Set(l.flatMap(p=>(p.cob||[]).map(x=>x.estado)))].sort((a,b)=>a.localeCompare(b,'es'));
+/* ---------- Mapa de cobertura (municipios de Venezuela) ----------
+   Base: catalogo.mapave (geoBoundaries, ODbL; «Municipios de Venezuela», C. E. Porto Tapiquén 2015), ya proyectada a
+   SVG {w,h,m:[[estado,municipio,path,cx,cy]],e:[[estado,path,cx,cy]]}. Se carga solo al abrir la pestaña.
+   Color: municipio con alguna parroquia 24 horas (azul) o solo diurno/nocturno (celeste). Ambulancia: el proveedor
+   marcó «Ambulancia: S» en alguna parroquia del municipio. */
+let MAPA=null,MAPAERR='';
+const mNorm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').replace(/\b(MUNICIPIO|BOLIVARIANO|TURISTICO)\b/g,' ').replace(/\s+/g,' ').trim();
+const MALIAS={'ANZOATEGUI|DIEGO BAUTISTA URBANEJA':'DIEGO BAUTISTA URBANEJO','BOLIVAR|ANGOSTURA':'HERES','COJEDES|EZEQUIEL ZAMORA':'SAN CARLOS','COJEDES|TINAQUILLO':'FALCON'};
+const mKey=(e,m)=>{const E=mNorm(e),M=mNorm(m);return E+'|'+(MALIAS[E+'|'+M]||M)};
+function mapaCob(provId){const by={};for(const p of cobProvs()){if(provId&&p.id!==provId)continue;for(const x of p.cob||[])for(const [mun,rows] of Object.entries(x.z||{})){
+  const k=mKey(x.estado,mun),o=by[k]=by[k]||{p24:0,pdn:0,amb:0,provs:new Set(),par:new Set()};
+  for(const r of rows){o.par.add(r[0]);if(r[1]==='24')o.p24++;else o.pdn++;if(r[2]==='S')o.amb++}o.provs.add(p.id)}}return by}
+async function mapaCargar(){if(MAPA||MAPAERR)return;try{const {data,error}=await SB.from('catalogo').select('data').eq('id','mapave').maybeSingle();if(error)throw error;if(!data)throw new Error('falta el mapa base');MAPA=data.data}catch(e){MAPAERR=e.message||String(e)}mapaPintar()}
+const AMB_SYM=`<symbol id="amb" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#e8661f" stroke="#fff" stroke-width="1.5"/><path d="M5 14.5V9.6c0-.6.4-1 1-1h7.2v5.9zM13.2 10.3h2.6l2.4 2.6v1.6h-5zM6 15.2h12.4" fill="#fff"/><circle cx="8.3" cy="15.6" r="1.4" fill="#fff" stroke="#e8661f" stroke-width=".8"/><circle cx="15.6" cy="15.6" r="1.4" fill="#fff" stroke="#e8661f" stroke-width=".8"/><path d="M9.1 9.6v3.2M7.5 11.2h3.2" stroke="#e8661f" stroke-width="1.1"/></symbol>`;
+function mapaPintar(){const box=$('#mapaCob');if(!box)return;if(!MAPA){box.innerHTML=`<p class="mut small">${MAPAERR?'No se pudo cargar el mapa ('+esc(MAPAERR)+').':'Cargando el mapa…'}</p>`;return}
+ const prov=S.zmp||'',by=mapaCob(prov),E=S.ze?mNorm(S.ze):'',vis=MAPA.m.filter(x=>!E||mNorm(x[0])===E);
+ const cub=MAPA.m.filter(x=>by[mKey(x[0],x[1])]),nAmb=cub.filter(x=>by[mKey(x[0],x[1])].amb).length,nEst=new Set(cub.map(x=>x[0])).size;
+ let vb=`0 0 ${MAPA.w} ${MAPA.h}`;if(E&&vis.length){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const x of vis)for(const [,a,b] of x[2].matchAll(/([\d.]+),([\d.]+)/g)){x0=Math.min(x0,+a);x1=Math.max(x1,+a);y0=Math.min(y0,+b);y1=Math.max(y1,+b)}const pad=Math.max(x1-x0,y1-y0)*.08;vb=`${x0-pad} ${y0-pad} ${x1-x0+2*pad} ${y1-y0+2*pad}`}
+ const z=E?Math.max(1,MAPA.w/(+vb.split(' ')[2])):1,ic=(E?24:15)/z,sw=.5/z;
+ const fill=o=>!o?'#eef2f6':o.p24?'#0e5291':'#7cc7e6';
+ const prov2=id=>(P(id)||{name:id}).name;
+ const tit=(x,o)=>`${x[1]} (${x[0]})${o?` · ${o.par.size} parroquia${o.par.size>1?'s':''} con cobertura${o.p24?' · 24 horas':' · diurno o nocturno'}${o.amb?' · con ambulancia':''} · ${[...o.provs].map(prov2).join(', ')}`:' · sin cobertura'}`;
+ box.innerHTML=`<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+ <svg viewBox="${vb}" role="img" aria-label="Mapa de Venezuela con los municipios cubiertos" style="flex:3;min-width:300px;max-height:620px;background:#f7fafc;border-radius:12px"><defs>${AMB_SYM}</defs>
+ <g stroke="#fff" stroke-width="${sw}">${MAPA.m.map(x=>{const o=by[mKey(x[0],x[1])];return `<path d="${x[2]}" fill="${fill(o)}" data-mun="${esc(mKey(x[0],x[1]))}" style="cursor:pointer"><title>${esc(tit(x,o))}</title></path>`}).join('')}</g>
+ <g fill="none" stroke="#052651" stroke-width="${sw*2.4}" pointer-events="none">${MAPA.e.map(x=>`<path d="${x[1]}"/>`).join('')}</g>
+ <g pointer-events="none">${cub.filter(x=>by[mKey(x[0],x[1])].amb).map(x=>`<use href="#amb" x="${x[3]-ic/2}" y="${x[4]-ic/2}" width="${ic}" height="${ic}"/>`).join('')}</g>
+ ${E?'':`<g pointer-events="none" font-size="11" fill="#052651" font-weight="700" text-anchor="middle" style="paint-order:stroke" stroke="#fff" stroke-width="3">${MAPA.e.filter(x=>x[0]!=='Dependencias Federales').map(x=>`<text x="${x[2]}" y="${x[3]+(cub.some(c=>c[0]===x[0]&&by[mKey(c[0],c[1])].amb)?16:0)}">${esc(x[0])}</text>`).join('')}</g>`}
+ ${E?`<g pointer-events="none" font-size="${11/z}" fill="#052651" font-weight="600" text-anchor="middle" style="paint-order:stroke" stroke="#fff" stroke-width="${3/z}">${vis.map(x=>`<text x="${x[3]}" y="${x[4]+(by[mKey(x[0],x[1])]&&by[mKey(x[0],x[1])].amb?ic*0.95:0)}">${esc(x[1])}</text>`).join('')}</g>`:''}</svg>
+ <div style="flex:1;min-width:220px"><div style="display:grid;grid-template-columns:1fr;gap:10px">
+ <div class="panel"><div class="mut small">Municipios cubiertos</div><b style="font-size:26px">${cub.length}</b><span class="mut"> de ${MAPA.m.length}</span><div class="mut small">en ${nEst} estado${nEst===1?'':'s'}</div></div>
+ <div class="panel"><div class="mut small">Con ambulancia</div><b style="font-size:26px;color:#e8661f">${nAmb}</b><span class="mut"> municipios</span></div></div>
+ <div class="small" style="margin-top:12px;display:grid;gap:6px"><span><i style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#0e5291;vertical-align:-2px"></i> Cobertura 24 horas</span><span><i style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#7cc7e6;vertical-align:-2px"></i> Solo diurno o nocturno</span><span><i style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#eef2f6;border:1px solid #d3dbe0;vertical-align:-2px"></i> Sin cobertura</span><span><svg width="16" height="16" style="vertical-align:-3px"><use href="#amb"/></svg> Llegamos con ambulancia</span></div>
+ <div id="mapaDet" class="small" style="margin-top:14px"><span class="mut">Toca un municipio para ver quién lo cubre.</span></div>
+ <p class="mut small" style="margin-top:14px">Según las hojas de cobertura de los proveedores. Límites: geoBoundaries (ODbL), «Municipios de Venezuela», C. E. Porto Tapiquén, 2015.</p></div></div>`;
+ box.querySelector('svg').addEventListener('click',ev=>{const t=ev.target.closest('[data-mun]');if(!t)return;const k=t.dataset.mun,x=MAPA.m.find(y=>mKey(y[0],y[1])===k),o=by[k],d=$('#mapaDet');if(!d||!x)return;
+  d.innerHTML=`<b>${esc(x[1])}</b> <span class="mut">· ${esc(x[0])}</span>${o?`<div style="margin-top:6px">${o.par.size} parroquia${o.par.size>1?'s':''} con cobertura${o.p24?` (${o.p24} de 24 horas)`:''}${o.amb?' · <b style="color:#e8661f">con ambulancia</b>':''}</div><div style="margin-top:6px">${[...o.provs].map(id=>`<div>${esc(prov2(id))}</div>`).join('')}</div><div class="mut" style="margin-top:6px">${esc([...o.par].join(', '))}</div>`:'<div class="mut" style="margin-top:6px">Ningún proveedor marcó cobertura aquí.</div>'}`})}
+EV.cob=function(){setTimeout(()=>MAPA?mapaPintar():mapaCargar(),0);const l=cobProvs(),n=k=>l.filter(p=>cobSt(p)===k).length,est=[...new Set(l.flatMap(p=>(p.cob||[]).map(x=>x.estado)))].sort((a,b)=>a.localeCompare(b,'es'));
  return `<div class="head"><div><h2>Zonas de cobertura</h2><p class="mut small" style="margin:6px 0 0">Cobertura declarada por cada proveedor APH y Múltiple en su hoja por estado. Solo consulta: los proveedores la editan en su hoja de Google. ${cobFecha()}</p>
  <p class="small" style="margin:6px 0 0">${l.length} proveedores · ${pill(n('completa')+' completas','p-ok')} ${pill(n('parcial')+' incompletas','p-warn')} ${pill((n('sin')+n('vacia'))+' sin llenar','p-bad')}</p></div></div>
  <div class="tools"><input type="search" data-in="zq" placeholder="Buscar proveedor" value="${esc(S.zq||'')}" aria-label="Buscar proveedor">
  <select data-in="ze" aria-label="Filtrar por estado"><option value="">Todos los estados</option>${est.map(e=>`<option ${S.ze===e?'selected':''}>${esc(e)}</option>`).join('')}</select>
  <select data-in="zf" aria-label="Filtrar por avance"><option value="">Todo avance</option>${Object.entries(COBST).map(([k,v])=>`<option value="${k}" ${S.zf===k?'selected':''}>${v[0]}</option>`).join('')}</select></div>
+ <div class="panel" style="margin-bottom:22px"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="margin:0">Mapa de cobertura de la red</h3><select data-in="zmp" aria-label="Proveedor en el mapa" style="width:auto;max-width:100%"><option value="">Toda la red</option>${l.filter(p=>(p.cob||[]).some(x=>x.z&&Object.keys(x.z).length)).map(p=>`<option value="${esc(p.id)}" ${S.zmp===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div><div id="mapaCob" style="margin-top:12px"></div></div>
  <div class="scroll"><table class="stack"><thead><tr><th>Proveedor</th><th>Estados (llenadas/total)</th><th>Avance</th><th>Con cobertura</th><th>Nota en evaluación</th><th></th></tr></thead><tbody id="cobBody">${cobRows()}</tbody></table></div>
  <div class="panel" style="margin-top:28px"><h3>Cobertura de la red por estado</h3><div style="margin-top:10px">${cobPorEstado()}</div></div>`};
 /* ---------- Clasificación: vista del equipo interno, mes a mes (solo consulta) ----------
@@ -1471,7 +1509,7 @@ document.addEventListener('change',async ev=>{const t=ev.target;if(!t.matches||!
   const m={path,nombre:f.name,fecha:today(),por:(SESSION&&SESSION.user&&SESSION.user.email)||''};const {error:e2}=await SB.from('privado').upsert({id:'maestro',data:m});if(e2)throw e2;
   S.valMaestro=m;const mm=$('#valmae');if(mm)mm.innerHTML=valMaeHTML();
   const fr=$('#valframe');if(fr){fr.remove();cargarValidador()}toast('Maestro del mes guardado y cargado en el validador')}catch(e){toast('No se pudo subir el maestro: '+(e.message||e))}finally{t.value=''}});
-document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;if(k==='pq'){const pos=ev.target.selectionStart;render();const i=document.querySelector('[data-in=pq]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}return}const b=$('#provBody');if(b)b.innerHTML=provRows();const cb=$('#cobBody');if(cb)cb.innerHTML=cobRows();if(k==='clm'){render();return}const clb=$('#claBody');if(clb)clb.innerHTML=claRows();if($('#accBody'))renderUsers()});
+document.addEventListener('input',ev=>{const k=ev.target.dataset&&ev.target.dataset.in;if(!k)return;S[k]=ev.target.value;if(k==='pq'){const pos=ev.target.selectionStart;render();const i=document.querySelector('[data-in=pq]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(_){}}return}const b=$('#provBody');if(b)b.innerHTML=provRows();const cb=$('#cobBody');if(cb)cb.innerHTML=cobRows();if(k==='ze'||k==='zmp')mapaPintar();if(k==='clm'){render();return}const clb=$('#claBody');if(clb)clb.innerHTML=claRows();if($('#accBody'))renderUsers()});
 $('#provSel').addEventListener('change',e=>{S.prov=e.target.value;render()});
 $('#loginForm').addEventListener('submit',async ev=>{ev.preventDefault();const d=new FormData(ev.target),m=$('#loginMsg'),b=ev.target.querySelector('button[type=submit]');b.disabled=true;m.textContent='Entrando…';m.className='small mut';
  const {data,error}=await SB.auth.signInWithPassword({email:d.get('email').trim(),password:d.get('password')});b.disabled=false;
