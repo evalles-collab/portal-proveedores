@@ -684,7 +684,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612211600';
+const VALV='202612211545';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -898,6 +898,8 @@ function plProv(nombre,num){const n=plN(nombre),al=(PLAN&&PLAN.alias)||{};if(al[
  // Todas las palabras propias de un nombre deben estar en el otro (sin las genéricas), y un solo proveedor puede cumplirlo.
  const a=plW(nombre);if(!a.size)return '';const ok=S.provs.map(p=>({id:p.id,b:plW(p.name)})).filter(({b})=>b.size&&(([...a].every(x=>b.has(x)))||([...b].every(x=>a.has(x))))&&[...a].filter(x=>b.has(x)).join('').length>=3);
  if(ok.length===1)return ok[0].id;const ex=ok.filter(({b})=>b.size===a.size);return ex.length===1?ex[0].id:''}
+// «939,9151», «939.9151» o «1.234,5678» -> número
+const plNum=v=>{let x=String(v||'').trim().replace(/[^\d.,]/g,'');if(x.includes(',')){x=x.replace(/\./g,'').replace(',','.')}else if((x.match(/\./g)||[]).length>1)x=x.replace(/\./g,'');return +x||0};
 const plTe=f=>{const s=S.sols.find(x=>x.prov===f.prov&&x.fac&&String(x.fac.num)===String(f.num));if(s)return teDe(s);const r=rateOn(f.femi);return r?r4(r.v):0};
 const plCalc=f=>{const tp=r4(PLAN.tasa||0),te=f.te||0,usd=+f.usd||0;return{te,bsPago:Math.round(usd*tp*100)/100,nd:tp&&te?Math.max(0,Math.round(usd*(tp-te)*100)/100):0}};
 async function plGuardar(){if(!PLAN)return;try{const {error}=await SB.from('privado').upsert([{id:'planpago',data:PLAN}]);if(error)throw error}catch(e){toast('No se pudo guardar la planificación: '+(e.message||e))}}
@@ -929,8 +931,11 @@ function planHTML(){if(!PLANLOAD)return '<p class="mut">Cargando…</p>';
  const provOpts=sel=>`<option value="">Elegir proveedor…</option>${[...S.provs].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(p=>`<option value="${esc(p.id)}" ${p.id===sel?'selected':''}>${esc(p.name)}</option>`).join('')}`;
  return `<div class="panel" style="margin-bottom:16px"><div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end">
  <label style="min-width:170px">Fecha de pago<input type="date" data-plan="fecha" value="${esc(PLAN.fecha||'')}"></label>
- <label style="min-width:200px">Tasa BCV del pago (4 decimales)<input type="number" step="0.0001" min="0" data-plan="tasa" value="${PLAN.tasa?r4(PLAN.tasa).toFixed(4):''}" placeholder="Ej.: 280,1234"></label>
+ <label style="min-width:200px">Tasa BCV del pago (4 decimales)<input type="text" inputmode="decimal" data-plan="tasa" value="${PLAN.tasa?nf(PLAN.tasa,4):''}" placeholder="Ej.: 939,9151"></label>
  <div class="btns" style="margin-left:auto">${up}<button class="btn" data-act="planXls" ${tp?'':'disabled'}>Descargar Excel</button><button class="btn" data-act="planNd" ${tp?'':'disabled'}>Solicitar notas de débito</button><button class="btn pri" data-act="planMail" ${tp?'':'disabled'}>Enviar correos</button></div></div>
+ ${(()=>{const tes=inc.map(f=>f.te).filter(Boolean),mn=tes.length?Math.min(...tes):0,lr=RK.length?RK[RK.length-1]:'',lv=lr?r4(DATA.rates[lr]):0,usar=lv&&Math.abs(lv-tp)>1e-4?` <button type="button" class="btn" style="padding:3px 10px" data-act="planTasaBcv">Usar ${nf(lv,4)} (BCV del ${fd(lr)})</button>`:'';
+  if(tp&&mn&&tp<mn)return `<div class="aibox warn" style="margin-top:10px">La tasa del pago (<b>${nf(tp,4)}</b>) es menor que la tasa de emisión de las facturas (desde ${nf(mn,4)}), así que no da nota de débito. Revisa que esté bien escrita.${usar}</div>`;
+  if(!tp&&lv)return `<div class="aibox" style="margin-top:10px">Coloca la tasa BCV del día de pago.${usar}</div>`;return ''})()}
  <p class="small mut" style="margin:8px 0 0">Archivo: ${esc(PLAN.archivo)} · cargado el ${fd(PLAN.cargado)}. ${tp?'':'<b>Coloca la tasa BCV del pago para calcular.</b>'} La tasa de emisión es la BCV registrada para la fecha de cada factura (la del portal si la factura se cargó allí).</p><div id="planmsg"></div></div>
  <div style="display:flex;gap:12px;flex-wrap:wrap;margin:0 0 16px">
  <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Facturas a pagar</div><b style="font-size:22px">${inc.length}</b><span class="mut"> de ${PLAN.filas.length}</span><div class="mut small">${gs.length} proveedores</div></div>
@@ -978,7 +983,7 @@ async function plXls(){await loadXLSX();const tp=r4(PLAN.tasa),cols=['Proveedor'
  const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:/Proveedor|Nombre|Concepto/.test(c)?34:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Planificación');XLSX.writeFile(wb,`planificacion_pago_${PLAN.fecha}.xlsx`)}
 document.addEventListener('change',ev=>{const t=ev.target;if(!t.matches)return;
  if(t.matches('[data-planimp]')&&t.files&&t.files[0]){const f=t.files[0];t.value='';plImportar(f)}
- else if(t.matches('[data-plan]')&&PLAN){PLAN[t.dataset.plan]=t.dataset.plan==='tasa'?r4(t.value||0):t.value;if(t.dataset.plan==='fecha'&&!PLAN.tasa&&DATA.rates[t.value])PLAN.tasa=r4(DATA.rates[t.value]);plGuardarYa();$('#planbox').innerHTML=planHTML()}
+ else if(t.matches('[data-plan]')&&PLAN){PLAN[t.dataset.plan]=t.dataset.plan==='tasa'?r4(plNum(t.value)):t.value;if(t.dataset.plan==='fecha'&&!PLAN.tasa&&DATA.rates[t.value])PLAN.tasa=r4(DATA.rates[t.value]);plGuardarYa();$('#planbox').innerHTML=planHTML()}
  else if(t.matches('[data-planinc]')&&PLAN){PLAN.filas[+t.dataset.planinc].inc=t.checked;plGuardarYa();$('#planbox').innerHTML=planHTML()}
  else if(t.matches('[data-planprov]')&&PLAN&&t.value){const k=t.dataset.planprov;PLAN.alias[k]=t.value;for(const f of PLAN.filas)if(plN(f.nombre)===k){f.prov=t.value;f.te=plTe(f)}plGuardar();$('#planbox').innerHTML=planHTML()}});
 EV.plan=function(){setTimeout(()=>{PLANLOAD?($('#planbox').innerHTML=planHTML()):plCargar()},0);
@@ -1230,7 +1235,7 @@ ffil(e){S.ff=e.dataset.v;render()},
 certPrint(e){certVer(P(S.role==='prov'?S.prov:e.dataset.id),e.dataset.per)},
 verEvalMes(e){const p=P(e.dataset.id),ev=(p.evals||[]).find(x=>x.per===e.dataset.per)||last(p);
  modal(`<div class="mut small">${esc(p.id)} · ${claseTag(ev.tipo||p.clase)}</div><h2 style="margin:6px 0 14px">${esc(p.name)}</h2>${evalDetail(p,ev,true)}<div class="foot"><button type="button" class="btn" data-act="close">Cerrar</button></div>`,null,true)},
-planXls(){plXls().catch(e=>toast('No se pudo crear el Excel: '+(e.message||e)))},planNd(){plNd()},planMail(){plMail()},
+planTasaBcv(){if(!PLAN||!RK.length)return;PLAN.tasa=r4(DATA.rates[RK[RK.length-1]]);plGuardarYa();$('#planbox').innerHTML=planHTML()},planXls(){plXls().catch(e=>toast('No se pudo crear el Excel: '+(e.message||e)))},planNd(){plNd()},planMail(){plMail()},
 claXls(){(async()=>{try{await loadXLSX();const l=claFiltrada(),cols=['Puesto','Código','Proveedor','Estado','Tipo','Nota','Nota mes anterior','Variación',...CLA_AREAS.map(x=>x[0]),'Bono'];
  const rows=l.map(({p,e,r,ant,tipo})=>{const b=(e.areas||[]).find(a=>/^Bono/.test(a.a));return[r?r[0]:'',p.id,p.name,p.estado||'',tipo,e.nota,ant==null?'':ant,ant==null?'':Math.round((e.nota-ant)*10)/10,...CLA_AREAS.map(([a])=>claArea(e,a)??''),b?b.n:'']});
  const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:c==='Proveedor'?36:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Clasificación');XLSX.writeFile(wb,`clasificacion_${claOrd(S.clm)}_${today()}.xlsx`)}catch(e){toast('No se pudo generar el Excel: '+(e.message||e))}})()},
