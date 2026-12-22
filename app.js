@@ -412,7 +412,7 @@ function fisCell(x,act){if(!x.fac)return '<span class="mut small">—</span>';re
    columna «Estado del pago»): Pagado → pagada; Pagado parcialmente / Sin pagar → no pagada. Desde 01/09/2026.
    Cada proveedor ve solo las suyas (RLS). Las facturas que ya están en el portal (solicitudes) no se repiten.
    id = (prov_id o 'X:'+nombre contable)|F o N|número|fecha|monto. */
-const FH_DESDE='2026-09-01',FH_ALIAS={'AMBULANCIAS Y ATENCION MEDICA A.A.M. C.A.':'PROV-022','OLBERTH DAVID BARAZARTE GONZALEZ':'PROV-050','CLINICA ALFA C.A.':'PROV-050','ATENCION MEDICA FAMILIAR, C.A.':'PROV-013','UBALDO RAMON SOSA PAREDES':'PROV-048'};
+const FH_DESDE='2026-09-01',FH_ALIAS={'AMBULANCIAS Y ATENCION MEDICA A.A.M. C.A.':'PROV-022','OLBERTH DAVID BARAZARTE GONZALEZ':'PROV-050','ATENCION MEDICA FAMILIAR, C.A.':'PROV-013','UBALDO RAMON SOSA PAREDES':'PROV-048','CENTRO CLINICO LOS CEDROS, C.A.':'PROV-071','CENTRO POLIESPECIALISTICO DAY HOSPITAL, C.A.':'PROV-089','CLINICA CALICANTO C.A':'PROV-087','CLINICA DE ESPECIALIDADES MEDICAS LOS LLANOS C,A.':'PROV-070','CLINICA LOS COLORADOS C A':'PROV-086','I.D.B. MED, C.A.':'PROV-078','CLINICA IDB CABUDARE, C.A.':'PROV-078','INVERSIONES MDICALCLIN, C.A.':'PROV-010','POLICLINICA DEL ZULIANO, C.A':'PROV-066','POLICLINICA PARAGUANA, C. A':'PROV-081','ASOCIACION CIVIL FEDERICO OZANAM':'PROV-074','HOSPITAL CLÍNICAS DEL ESTE, S.C.':'PROV-072','INSTITUTO DE SALUD Y ATENCION MEDICA INTEGRAL, C.A. (ISAMICA)':'PROV-073'};
 let FH=null;
 async function histFac(){const v=$('#view');if(!v||S.tab!=='fac')return;let box=$('#fhist');if(!box){box=document.createElement('div');box.id='fhist';box.className='panel';box.style.marginTop='18px';v.appendChild(box)}
  if(!FH){box.innerHTML='<p class="mut small">Cargando historial de facturas…</p>';try{const l=[];for(let i=0;;i+=1000){const {data,error}=await SB.from('facturas_hist').select('id,prov_id,data').order('id').range(i,i+999);if(error)throw error;l.push(...data);if(data.length<1000)break}FH=l}catch(e){box.innerHTML='<p class="mut small">No se pudo leer el historial de facturas ('+esc(e.message||e)+').</p>';return}}
@@ -477,21 +477,25 @@ document.addEventListener('change',ev=>{const t=ev.target;if(t.matches&&t.matche
 async function fhImportar(file){const say=h=>{const msg=$('#fhmsg');if(msg)msg.innerHTML=`<div class="aibox" style="margin:6px 0">${h}</div>`};
  try{say('Leyendo '+esc(file.name)+'… (puede tardar un poco)');await loadXLSX();const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
   const ws=wb.Sheets['Sheet1']||wb.Sheets[wb.SheetNames[0]];const rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null});
-  const h=(rows[0]||[]).map(x=>valN(x)),ix=n=>h.indexOf(valN(n));const c={num:ix('Número'),nom:ix('Nombre del contacto a mostrar en la factura'),f:ix('Fecha de la factura'),v:ix('Fecha de vencimiento'),ref:ix('Referencia'),tot:ix('Total firmado'),tag:ix('Etiquetas De Contacto'),ep:ix('Estado del pago')};
+  const h=(rows[0]||[]).map(x=>valN(x)),ix=n=>h.indexOf(valN(n));const c={num:ix('Número'),nom:ix('Nombre del contacto a mostrar en la factura'),f:ix('Fecha de la factura'),v:ix('Fecha de vencimiento'),ref:ix('Referencia'),tot:ix('Total firmado'),tag:ix('Etiquetas De Contacto'),ep:ix('Estado del pago'),est:ix('Estado')};
   if(c.num<0||c.nom<0||c.ep<0||c.f<0)throw new Error('no encontré las columnas Número, Nombre del contacto, Fecha de la factura y Estado del pago');
   const iso=d=>{if(d instanceof Date){const t=new Date(d.getTime()+6e4);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')}if(typeof d==='number')return new Date(Math.round(Math.floor(d+1/1440)-25569)*864e5).toISOString().slice(0,10);const m=String(d||'').match(/(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:''};
   const W=t=>new Set(valN(t).split(' ').filter(w=>w.length>1&&!['DE','LA','EL','Y','LOS','LAS','DEL','CIA','SC','FP','SA','COMPANIA','ANONIMA'].includes(w)));
-  const pidDe=n=>{if(FH_ALIAS[n])return FH_ALIAS[n];const a=W(n);let best=null,bj=0;for(const p of S.provs){const b=W(p.name);const i=[...a].filter(x=>b.has(x)).length,u=new Set([...a,...b]).size;const j=u?i/u:0;if(j>bj){bj=j;best=p.id}}return bj>=0.6?best:null};
+  // La etiqueta manda: «RED URGENCIAS» solo busca entre la red y los múltiples; «APH» entre APH y múltiples. «CLINICA ALFA» es la clínica de la red o el laboratorio según la etiqueta.
+  const pidDe=(n,tag)=>{if(/^CLINICA ALFA/i.test(n))return tag==='RED URGENCIAS'?'PROV-080':'PROV-050';if(FH_ALIAS[n])return FH_ALIAS[n];const a=W(n);let best=null,bj=0;for(const p of S.provs.filter(p=>tag==='RED URGENCIAS'?tieneRU(p):!isRU(p))){const b=W(p.name);const i=[...a].filter(x=>b.has(x)).length,u=new Set([...a,...b]).size;const j=u?i/u:0;if(j>bj){bj=j;best=p.id}}return bj>=0.6?best:null};
   const dig=t=>String(t||'').replace(/\D/g,'').replace(/^0+/,'');const enPortal=new Set(S.sols.filter(x=>x.fac&&x.fac.num).map(x=>x.prov+'|'+dig(x.fac.num)));
   if(!FH)await histFac();const prevFis=new Map((FH||[]).filter(x=>x.data.fisico).map(x=>[x.id,x.data.fisico]));const cache={},out=new Map();let leidos=0;
-  for(const r of rows.slice(1)){const tag=String(r[c.tag]||'').toUpperCase();if(tag!=='APH'&&tag!=='RED URGENCIAS')continue;const f=iso(r[c.f]);if(!f||f<FH_DESDE)continue;leidos++;
-   const nom=String(r[c.nom]||'').trim(),num=String(r[c.num]||'').trim();if(!nom||!num)continue;const pid=nom in cache?cache[nom]:(cache[nom]=pidDe(nom));
+  for(const r of rows.slice(1)){const tag=String(r[c.tag]||'').toUpperCase();if(tag!=='APH'&&tag!=='RED URGENCIAS')continue;const f=iso(r[c.f]);if(!f||f<FH_DESDE)continue;if((c.est>=0&&String(r[c.est]||'')==='Cancelado')||String(r[c.ep]||'')==='Revertido')continue;leidos++;
+   const nom=String(r[c.nom]||'').trim(),num=String(r[c.num]||'').trim();if(!nom||!num)continue;const ck=nom+'|'+tag,pid=ck in cache?cache[ck]:(cache[ck]=pidDe(nom,tag));
    const tipo=/NOTA DE DEB/i.test(String(r[c.ref]||''))?'N':'F';if(tipo==='F'&&pid&&enPortal.has(pid+'|'+dig(num)))continue;
    const m=Math.round(Math.abs(+r[c.tot]||0)*100)/100,ep=String(r[c.ep]||'');const id=`${pid||'X:'+nom}|${tipo}|${num}|${f}|${m}`;
    const d={num,nombre:nom,fecha:f,venc:iso(r[c.v])||f,monto:m,tipo:tipo==='N'?'Nota de débito':'Factura',estado:ep==='Pagado'?'pagada':'no pagada',estado_contable:ep,fuente:'Contabilidad ('+file.name+', '+fd(today())+')'};
    if(prevFis.has(id))d.fisico=prevFis.get(id);const prev=out.get(id);if(prev&&prev.data.estado==='pagada')continue;out.set(id,{id,prov_id:pid,data:d})}
   const todas=[...out.values()];for(let i=0;i<todas.length;i+=400){say(`Guardando ${Math.min(i+400,todas.length)} de ${todas.length}…`);const {error}=await SB.from('facturas_hist').upsert(todas.slice(i,i+400),{onConflict:'id'});if(error)throw error}
-  FH=null;await histFac();const np=todas.filter(x=>x.data.estado!=='pagada').length;say(`<b>Listo.</b> Documentos APH / Red de Urgencias desde el ${fd(FH_DESDE)}: ${todas.length} actualizados (${todas.length-np} pagados, ${np} no pagados).`)}
+  // Lo que ya no viene en el Excel (anulado en contabilidad o reasignado a otro proveedor) se quita del historial.
+  const vivos=new Set(todas.map(x=>x.id)),viejos=(FH||[]).filter(x=>/^Contabilidad/.test(x.data.fuente||'')&&x.data.fecha>=FH_DESDE&&!vivos.has(x.id)).map(x=>x.id);
+  for(let i=0;i<viejos.length;i+=200){const {error}=await SB.from('facturas_hist').delete().in('id',viejos.slice(i,i+200));if(error)throw error}
+  FH=null;await histFac();const np=todas.filter(x=>x.data.estado!=='pagada').length;say(`<b>Listo.</b> Documentos APH / Red de Urgencias desde el ${fd(FH_DESDE)}: ${todas.length} actualizados (${todas.length-np} pagados, ${np} no pagados o pagados parcialmente)${viejos.length?`; ${viejos.length} anulados o reasignados se quitaron`:''}.`)}
  catch(e){say('No se pudo importar: '+esc(e.message||String(e)))}}
 /* ---------- Entrega de medicamentos AMD (tabla medicamentos) ----------
    Viene del formulario «Servicio de Entrega de Medicamento AMD» (hoja BBDD PROVEEDORES), sincronizado cada hora por el
@@ -696,7 +700,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612211630';
+const VALV='202612221530';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
