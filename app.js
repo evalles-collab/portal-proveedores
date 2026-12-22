@@ -700,7 +700,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612221600';
+const VALV='202612221605';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -1567,11 +1567,12 @@ async newNd(){const emp=S.role==='emp';
  const conND=pid=>new Set(S.nds.filter(n=>n.prov===pid&&n.estado!=='solicitada'&&n.estado!=='rechazada').map(n=>String(n.fac)));
  const facs=pid=>{const ya=conND(pid),out=[];
   for(const s of S.sols.filter(s=>s.prov===pid&&s.estado==='pagada'&&s.fac&&s.pago))if(!ya.has(String(s.fac.num)))out.push({k:'S:'+s.id,num:String(s.fac.num),usd:+s.monto,femi:s.fac.fecha||s.fecha,fpag:s.pago.fecha,tp:s.pago.tasa,src:'portal'});
-  for(const h of (FH||[]).filter(h=>h.prov_id===pid&&/factura/i.test(h.data.tipo||'')&&h.data.estado==='pagada'))if(!ya.has(String(h.data.num))&&!out.some(o=>o.num===String(h.data.num)))out.push({k:'H:'+h.id,num:String(h.data.num),usd:+h.data.monto,femi:h.data.fecha,fpag:'',tp:0,src:'hist'});
+  // Facturas del historial contable: pagadas, pagadas parcialmente y sin pagar (la fecha de pago la indica quien carga la nota).
+  for(const h of (FH||[]).filter(h=>h.prov_id===pid&&/factura/i.test(h.data.tipo||'')))if(!ya.has(String(h.data.num))&&!out.some(o=>o.num===String(h.data.num)))out.push({k:'H:'+h.id,num:String(h.data.num),usd:+h.data.monto,femi:h.data.fecha,fpag:'',tp:0,src:'hist',ec:h.data.estado==='pagada'?'':(h.data.estado_contable||'no pagada')});
   return out.sort((a,b)=>(b.femi||'').localeCompare(a.femi||''))};
- const optsFor=pid=>{const l=facs(pid);return l.length?l.map(o=>`<option value="${esc(o.k)}">Factura ${esc(o.num)} · ${money(o.usd)} · emitida ${fd(o.femi)}${o.fpag?' · pagada '+fd(o.fpag):''}</option>`).join(''):'<option value="">No hay facturas pagadas en el sistema</option>'};
+ const optsFor=pid=>{const l=facs(pid);return l.length?l.map(o=>`<option value="${esc(o.k)}">Factura ${esc(o.num)} · ${money(o.usd)} · emitida ${fd(o.femi)}${o.fpag?' · pagada '+fd(o.fpag):''}${o.ec?' · '+esc(o.ec.toLowerCase()):''}</option>`).join(''):'<option value="">No hay facturas de este proveedor en el sistema</option>'};
  const provs=[...S.provs].sort((a,b)=>a.name.localeCompare(b.name)),pid0=emp?provs[0].id:S.prov,hold={};
- modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">Cargar nota de débito</h2><p class="full small mut" style="margin:0 0 14px">La nota de débito solo se emite sobre una factura que esté en el sistema y ya pagada. Su monto es el diferencial cambiario: lo calcula el portal con las tasas BCV del día de emisión de la factura y del día de pago. Emite la nota exactamente por ese monto.</p>
+ modal(`<form class="form"><h2 class="full" style="margin-bottom:6px">Cargar nota de débito</h2><p class="full small mut" style="margin:0 0 14px">La nota de débito solo se emite sobre una factura que esté en el sistema (pagada o con pago parcial). Su monto es el diferencial cambiario: lo calcula el portal con las tasas BCV del día de emisión de la factura y del día de pago. Emite la nota exactamente por ese monto.</p>
  ${emp?`<label class="full">Proveedor<select name="prov">${provs.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>`:''}
  <label class="full">Factura afectada<select name="fsel" required>${optsFor(pid0)}</select></label>
  <label>Fecha de pago de la factura<input type="date" name="fpag" max="${today()}"></label><div></div>
