@@ -700,7 +700,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612221605';
+const VALV='202612221615';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -970,10 +970,34 @@ async function plImportar(file){const msg=$('#planmsg');if(msg)msg.innerHTML='<d
   for(const f of PLAN.filas){f.prov=plProv(f.nombre,f.num);f.te=plTe(f)}
   await plGuardar();$('#planbox').innerHTML=planHTML();toast(`${filas.length} facturas cargadas`)}
  catch(e){if(msg)msg.innerHTML=`<div class="aibox warn">No se pudo leer el Excel: ${esc(e.message||String(e))}.</div>`}}
+/* Carga de tasas BCV desde Excel: sirve una tabla (columna de fecha y columna de tasa/USD) o el archivo del BCV con una hoja
+   por día («Fecha Valor: dd/mm/aaaa» y la fila «USD»). Las tasas se guardan en el portal (catalogo tasas) y se recalcula todo. */
+function plFecha(v){if(v instanceof Date&&!isNaN(v))return new Date(v.getTime()-v.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+ if(typeof v==='number'&&v>36000&&v<60000)return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);
+ const t=String(v||''),m=t.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);if(m)return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;const m2=t.match(/(\d{4})-(\d{2})-(\d{2})/);return m2?m2[0]:''}
+async function plTasasImportar(file){const msg=$('#planmsg');const say=h=>{if(msg)msg.innerHTML=h};say('<div class="aibox">Leyendo las tasas…</div>');
+ try{await loadXLSX();const wb=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true}),par=new Map();
+  for(const sn of wb.SheetNames){const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:null});
+   // Formato BCV: una hoja por día
+   let fv='';for(const r of rows.slice(0,15))for(const c of r||[]){if(/fecha\s*valor/i.test(String(c||''))){fv=plFecha(c)||plFecha((r||[]).find(x=>plFecha(x)&&x!==c))}if(fv)break}
+   const usd=rows.find(r=>r&&r.some(c=>String(c||'').trim().toUpperCase()==='USD'));
+   if(fv&&usd){const n=usd.map(c=>typeof c==='number'?c:plNum(c)).filter(x=>x>1&&x<1e7);if(n.length){par.set(fv,n[n.length-1]);continue}}
+   // Tabla: fecha + tasa
+   const hi=rows.findIndex(r=>r&&r.some(c=>/fecha/i.test(String(c||''))));const H=hi>=0?rows[hi].map(c=>plN(c)):[];
+   const cF=H.findIndex(h=>/FECHA/.test(h)),cV=H.findIndex(h=>/USD|DOLAR|TASA|BCV|VALOR/.test(h)&&!/FECHA/.test(h));
+   for(const r of rows.slice(hi+1)){if(!r)continue;const f=cF>=0?plFecha(r[cF]):(r.map(plFecha).find(Boolean)||'');if(!f)continue;
+    let v=cV>=0?(typeof r[cV]==='number'?r[cV]:plNum(r[cV])):0;if(!(v>1))v=r.map((c,i)=>i===cF?0:(typeof c==='number'&&!(c>36000&&c<60000)?c:plNum(c))).find(x=>x>1&&x<1e7)||0;if(v>1)par.set(f,v)}}
+  if(!par.size)throw new Error('no encontré fechas con su tasa');
+  let nuevas=0,cambian=0;for(const [d,v] of par){const x=r4(v);if(DATA.rates[d]==null)nuevas++;else if(r4(DATA.rates[d])!==x)cambian++;DATA.rates[d]=x}
+  RK=Object.keys(DATA.rates).sort();save();
+  if(PLAN&&PLAN.filas){for(const f of PLAN.filas)f.te=plTe(f);if(!PLAN.tasa&&DATA.rates[PLAN.fecha])PLAN.tasa=r4(DATA.rates[PLAN.fecha]);await plGuardar()}
+  const ks=[...par.keys()].sort();const v=$('#planbox');if(v)v.innerHTML=planHTML();
+  $('#planmsg')&&($('#planmsg').innerHTML=`<div class="aibox ok">Listo: ${par.size} tasa${par.size>1?'s':''} BCV leída${par.size>1?'s':''} (del ${fd(ks[0])} al ${fd(ks[ks.length-1])}): ${nuevas} nueva${nuevas===1?'':'s'}${cambian?`, ${cambian} corregida${cambian===1?'':'s'}`:''}. Ya se usan para calcular.</div>`)}
+ catch(e){say(`<div class="aibox warn">No se pudieron leer las tasas: ${esc(e.message||String(e))}.</div>`)}}
 function plGrupos(){const g=new Map();for(const [i,f] of PLAN.filas.entries()){const k=f.prov||'?'+plN(f.nombre);if(!g.has(k))g.set(k,{prov:f.prov,nombre:f.nombre,filas:[]});g.get(k).filas.push([i,f])}
  return [...g.values()].sort((a,b)=>String(a.prov?P(a.prov).name:a.nombre).localeCompare(String(b.prov?P(b.prov).name:b.nombre),'es'))}
 function planHTML(){if(!PLANLOAD)return '<p class="mut">Cargando…</p>';
- const up=`<label class="btn ${PLAN?'':'pri'}" style="cursor:pointer">${PLAN?'Subir otro Excel':'Subir Excel de pagos'}<input type="file" accept=".xlsx,.xls,.csv" data-planimp hidden></label>`;
+ const up=`<label class="btn ${PLAN?'':'pri'}" style="cursor:pointer">${PLAN?'Subir otro Excel':'Subir Excel de pagos'}<input type="file" accept=".xlsx,.xls,.csv" data-planimp hidden></label><label class="btn" style="cursor:pointer" title="Excel con fechas y tasas BCV del dólar (o el archivo del BCV, una hoja por día)">Cargar tasas BCV (Excel)<input type="file" accept=".xlsx,.xls,.csv" data-plantasas hidden></label>`;
  if(!PLAN)return `<div class="panel"><p>Sube el Excel de pagos de la semana tal como sale de contabilidad (columnas Número, Nombre del contacto, Fecha de la factura, Referencia y Total en moneda).</p><div class="btns">${up}</div><div id="planmsg"></div></div>`;
  const tp=r4(PLAN.tasa||0),inc=PLAN.filas.filter(f=>f.inc),sum=k=>inc.reduce((t,f)=>t+plCalc(f)[k],0),usd=inc.reduce((t,f)=>t+(+f.usd),0),nd=sum('nd'),gs=plGrupos(),sinP=gs.filter(g=>!g.prov),sinTe=inc.filter(f=>!f.te).length;
  const provOpts=sel=>`<option value="">Elegir proveedor…</option>${[...S.provs].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(p=>`<option value="${esc(p.id)}" ${p.id===sel?'selected':''}>${esc(p.name)}</option>`).join('')}`;
@@ -984,7 +1008,7 @@ function planHTML(){if(!PLANLOAD)return '<p class="mut">Cargando…</p>';
  ${(()=>{const tes=inc.map(f=>f.te).filter(Boolean),mn=tes.length?Math.min(...tes):0,lr=RK.length?RK[RK.length-1]:'',lv=lr?r4(DATA.rates[lr]):0,usar=lv&&Math.abs(lv-tp)>1e-4?` <button type="button" class="btn" style="padding:3px 10px" data-act="planTasaBcv">Usar ${nf(lv,4)} (BCV del ${fd(lr)})</button>`:'';
   if(tp&&mn&&tp<mn)return `<div class="aibox warn" style="margin-top:10px">La tasa del pago (<b>${nf(tp,4)}</b>) es menor que la tasa de emisión de las facturas (desde ${nf(mn,4)}), así que no da nota de débito. Revisa que esté bien escrita.${usar}</div>`;
   if(!tp&&lv)return `<div class="aibox" style="margin-top:10px">Coloca la tasa BCV del día de pago.${usar}</div>`;return ''})()}
- <p class="small mut" style="margin:8px 0 0">Archivo: ${esc(PLAN.archivo)} · cargado el ${fd(PLAN.cargado)}. ${tp?'':'<b>Coloca la tasa BCV del pago para calcular.</b>'} La tasa de emisión es la BCV registrada para la fecha de cada factura (la del portal si la factura se cargó allí).</p><div id="planmsg"></div></div>
+ <p class="small mut" style="margin:8px 0 0">Tasas BCV registradas en el portal: ${RK.length?`del ${fd(RK[0])} al <b>${fd(RK[RK.length-1])}</b>`:'ninguna'}. Archivo: ${esc(PLAN.archivo)} · cargado el ${fd(PLAN.cargado)}. ${tp?'':'<b>Coloca la tasa BCV del pago para calcular.</b>'} La tasa de emisión es la BCV registrada para la fecha de cada factura (la del portal si la factura se cargó allí).</p><div id="planmsg"></div></div>
  <div style="display:flex;gap:12px;flex-wrap:wrap;margin:0 0 16px">
  <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Facturas a pagar</div><b style="font-size:22px">${inc.length}</b><span class="mut"> de ${PLAN.filas.length}</span><div class="mut small">${gs.length} proveedores</div></div>
  <div class="panel" style="flex:1;min-width:150px"><div class="mut small">Total en dólares</div><b style="font-size:22px">${money(usd)}</b></div>
@@ -1031,6 +1055,7 @@ async function plXls(){await loadXLSX();const tp=r4(PLAN.tasa),cols=['Proveedor'
  const ws=XLSX.utils.aoa_to_sheet([cols,...rows]);ws['!cols']=cols.map(c=>({wch:/Proveedor|Nombre|Concepto/.test(c)?34:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Planificación');XLSX.writeFile(wb,`planificacion_pago_${PLAN.fecha}.xlsx`)}
 document.addEventListener('change',ev=>{const t=ev.target;if(!t.matches)return;
  if(t.matches('[data-planimp]')&&t.files&&t.files[0]){const f=t.files[0];t.value='';plImportar(f)}
+ else if(t.matches('[data-plantasas]')&&t.files&&t.files[0]){const f=t.files[0];t.value='';plTasasImportar(f)}
  else if(t.matches('[data-plan]')&&PLAN){PLAN[t.dataset.plan]=t.dataset.plan==='tasa'?r4(plNum(t.value)):t.value;if(t.dataset.plan==='fecha'&&!PLAN.tasa&&DATA.rates[t.value])PLAN.tasa=r4(DATA.rates[t.value]);plGuardarYa();$('#planbox').innerHTML=planHTML()}
  else if(t.matches('[data-planinc]')&&PLAN){PLAN.filas[+t.dataset.planinc].inc=t.checked;plGuardarYa();$('#planbox').innerHTML=planHTML()}
  else if(t.matches('[data-planprov]')&&PLAN&&t.value){const k=t.dataset.planprov;PLAN.alias[k]=t.value;for(const f of PLAN.filas)if(plN(f.nombre)===k){f.prov=t.value;f.te=plTe(f)}plGuardar();$('#planbox').innerHTML=planHTML()}});
