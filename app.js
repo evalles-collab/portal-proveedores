@@ -45,7 +45,7 @@ async function start(){screen('loading');$('#loadmsg').textContent='Cargando tus
 async function fetchAll(t){let out=[],from=0;for(;;){const {data,error}=await SB.from(t).select('id,data').range(from,from+999);if(error)throw error;out=out.concat(data);if(data.length<1000)break;from+=1000}return out}
 async function loadAll(){const res=await Promise.all(Object.entries(TBL).map(async([k,t])=>[k,await fetchAll(t)]));synced={};
  for(const [k,rows] of res){S[k]=rows.map(r=>{const d=r.data||{};if(k==='recs'&&!d.uid)d.uid=r.id;if(k==='provs'){d.evals=d.evals||[];d.sem=d.sem||[]}if(k==='rels')d.casos=d.casos||[];return d});synced[k]=Object.fromEntries(rows.map((r,i)=>[r.id,JSON.stringify(S[k][i])]))}
- const {data:cat,error}=await SB.from('catalogo').select('*').neq('id','mapave');if(error)throw error;
+ const {data:cat,error}=await SB.from('catalogo').select('*').not('id','in','(mapave,parroquias)');if(error)throw error;
  for(const c of cat||[]){if(c.id==='docs')DATA.docs=c.data;if(c.id==='tasas')DATA.rates=c.data;if(c.id==='cfg')S.cfg=c.data;if(c.id==='cobsync')DATA.cobsync=c.data;if(c.id==='expsync')DATA.expsync=c.data;if(c.id==='medsync')DATA.medsync=c.data}
  RK=Object.keys(DATA.rates).sort();catSynced=JSON.stringify({cfg:S.cfg,rates:DATA.rates})}
 function setSync(st,msg){const el=$('#sync');if(!el)return;el.dataset.st=st;el.textContent=st==='saving'?'Guardando…':st==='err'?'Error al guardar':'Guardado';el.title=msg||''}
@@ -79,9 +79,57 @@ const cobTot=p=>{const l=(p&&p.cob)||[];return{t:l.reduce((a,e)=>a+e.parroquias,
 const cobScore=p=>{const{t,c}=cobTot(p);if(!t||!c)return 0;return c>=t?5:Math.max(1,Math.floor(5*c/t))};
 const cobTxt=p=>{const{t,c}=cobTot(p);return !t?'No llenó la hoja de zonas de cobertura':!c?'Tiene hoja pero no llenó ninguna parroquia':`${c} de ${t} parroquias llenadas (${Math.round(c/t*100)} %)`};
 const COBN={'24':'24 horas','D':'Diurno (7 am – 7 pm)','N':'Nocturno (7 pm – 7 am)'};
-function cobDetail(p,open){const l=p.cob||[];return `${l.map(x=>`<details ${open||l.length===1?'open':''} style="margin-bottom:10px"><summary><b>${esc(x.estado)}</b> · ${x.completadas} de ${x.parroquias} parroquias${x.fecha?' · última edición '+esc(x.fecha):''}</summary>
+function cobDetail(p,open){const l=p.cob||[];return `${l.map(x=>`<details ${open||l.length===1?'open':''} style="margin-bottom:10px"><summary><b>${esc(x.estado)}</b> · ${x.completadas} de ${x.parroquias} parroquias${x.fecha?' · última edición '+esc(x.fecha):''}${x.src==='portal'?' · llenada en el portal':''}</summary>
  ${(z=>z.length?`<p class="small mut" style="margin:8px 0 4px">${z.length} parroquias con cobertura (las marcadas sin cobertura no se listan).</p><table class="stack"><thead><tr><th>Municipio</th><th>Parroquia</th><th>Cobertura</th><th>Ambulancia</th><th>Observaciones</th></tr></thead><tbody>${z.map(([m,r])=>`<tr><td>${esc(m)}</td><td>${esc(r[0]||'(sin parroquias)')}</td><td>${pill(COBN[r[1]]||r[1],r[1]==='24'?'p-ok':'p-warn')}</td><td>${r[2]==='S'?'Sí':r[2]==='N'?'No':'—'}</td><td class="small">${esc(r[3]||'')}</td></tr>`).join('')}</tbody></table>`:'<p class="mut">No marcó parroquias con cobertura en este estado.</p>')(Object.entries(x.z||{}).flatMap(([m,l])=>l.map(r=>[m,r])))}
  ${x.hoja?`<p class="small"><a href="${esc(x.hoja)}" target="_blank" rel="noopener">Abrir la hoja en Google</a></p>`:''}</details>`).join('')}`}
+/* Planilla de zonas de cobertura en el portal (29/12). El proveedor elige los estados donde trabaja y llena cada parroquia.
+   Se guarda en p.cobP[estado] = {f:'dd/mm/aaaa', r:{'municipio|parroquia':[cob,punto,amb,obs]}} (cob: No/D/N/24; punto y amb: S/N)
+   y se refleja de inmediato en p.cob (lo que ven el equipo, el mapa y la evaluación). La sincronización horaria con la hoja de
+   Google respeta lo llenado aquí. Lista de parroquias: catalogo 'parroquias' ({estado:[[municipio,[parroquias]]]}; '' = municipio sin parroquias). */
+let PARR=null;
+async function parrCargar(){if(PARR)return PARR;const {data,error}=await SB.from('catalogo').select('data').eq('id','parroquias').maybeSingle();if(error)throw error;PARR=(data&&data.data)||{};return PARR}
+const ESTADOS_VE=['Amazonas','Anzoátegui','Apure','Aragua','Barinas','Bolívar','Carabobo','Cojedes','Delta Amacuro','Distrito Capital','Falcón','Guárico','La Guaira','Lara','Mérida','Miranda','Monagas','Nueva Esparta','Portuguesa','Sucre','Táchira','Trujillo','Yaracuy','Zulia'];
+const COBOPC=[['','—'],['No','No cobertura'],['D','Diurno (7am-7pm)'],['N','Nocturno (7pm-7am)'],['24','24 Horas']],SNOPC=[['','—'],['S','Sí'],['N','No']];
+const dmyHoy=()=>today().split('-').reverse().join('/');
+function cobDesdePortal(est,x,lista){const r=x.r||{},z={};let total=0,llenas=0;
+ for(const [mun,pars] of lista||[])for(const par of pars){total++;const v=r[mun+'|'+par];if(!v||!v[0])continue;llenas++;
+  if(v[0]==='24'||v[0]==='D'||v[0]==='N'){const f=[par,v[0],v[2]||''];if(v[3])f.push(v[3]);(z[mun]=z[mun]||[]).push(f)}}
+ return{estado:est,parroquias:total,completadas:llenas,hoja:'',fecha:x.f||'',src:'portal',z}}
+// Lo ya cargado desde la hoja de Google sirve de punto de partida para la planilla del portal.
+function cobPrevio(p,est,lista){const e=(p.cob||[]).find(x=>x.estado===est);if(!e)return{};const r={},puesto=new Set();
+ for(const [mun,l] of Object.entries(e.z||{}))for(const f of l){r[mun+'|'+(f[0]||'')]=[f[1],'',f[2]||'',f[3]||''];puesto.add(mun+'|'+(f[0]||''))}
+ if(e.completadas>=e.parroquias)for(const [mun,pars] of lista||[])for(const par of pars){const k=mun+'|'+par;if(!puesto.has(k))r[k]=['No','','','']}
+ return r}
+async function cobEdAbrir(){const p=P(S.prov);try{await parrCargar()}catch(e){toast('No se pudo cargar la lista de parroquias: '+(e.message||e));return}
+ const cp=p.cobP||{},sel=[...new Set([...Object.keys(cp),...(p.cob||[]).map(x=>x.estado)])].filter(e=>PARR[e]),r={};
+ for(const e of sel)r[e]=JSON.parse(JSON.stringify(cp[e]?cp[e].r||{}:cobPrevio(p,e,PARR[e])));
+ S.cobEd={sel,r,ab:sel[0]||''};render();window.scrollTo(0,0)}
+const cobEdCuenta=e=>{const l=(PARR&&PARR[e])||[],r=(S.cobEd.r[e])||{};let t=0,c=0;for(const [m,ps] of l)for(const q of ps){t++;if((r[m+'|'+q]||[])[0])c++}return{t,c}};
+const cobSel=(v,opc,attrs)=>`<select ${attrs}>${opc.map(([k,t])=>`<option value="${k}" ${v===k?'selected':''}>${t}</option>`).join('')}</select>`;
+function cobEdEstado(e){const l=PARR[e]||[],r=S.cobEd.r[e]||(S.cobEd.r[e]={}),{t,c}=cobEdCuenta(e);
+ return `<details class="panel" data-cobdet="${esc(e)}" ${S.cobEd.ab===e?'open':''} style="margin-bottom:12px"><summary style="cursor:pointer"><b>${esc(e)}</b> &nbsp;·&nbsp; <span data-cobcta="${esc(e)}">${c} de ${t} parroquias llenadas</span> <span data-cobpill="${esc(e)}">${c>=t?pill('Completa','p-ok'):pill('Incompleta','p-warn')}</span></summary>
+ <p class="small mut" style="margin:8px 0">Para cada parroquia indica si la cubres y en qué horario, si tienes punto de encuentro nocturno y si llegas con ambulancia. Si todo un municipio es igual, usa «Todo el municipio».</p>
+ <div class="scroll"><table class="stack"><thead><tr><th>Parroquia</th><th>Cobertura</th><th>Punto de encuentro nocturno</th><th>Ambulancia</th><th>Observaciones</th></tr></thead><tbody>
+ ${l.map(([m,ps])=>`<tr style="background:var(--soft,#f3f6fa)"><td><b>${esc(m)}</b></td><td>${cobSel('',[['','Todo el municipio…'],...COBOPC.slice(1)],`data-cobmun="0" data-ce="${esc(e)}" data-cm="${esc(m)}" aria-label="Cobertura de todo el municipio ${esc(m)}"`)}</td><td>${cobSel('',[['','Todo el municipio…'],...SNOPC.slice(1)],`data-cobmun="1" data-ce="${esc(e)}" data-cm="${esc(m)}" aria-label="Punto nocturno de todo el municipio ${esc(m)}"`)}</td><td>${cobSel('',[['','Todo el municipio…'],...SNOPC.slice(1)],`data-cobmun="2" data-ce="${esc(e)}" data-cm="${esc(m)}" aria-label="Ambulancia en todo el municipio ${esc(m)}"`)}</td><td></td></tr>
+  ${ps.map(q=>{const k=m+'|'+q,v=r[k]||['','','',''],a=`data-ce="${esc(e)}" data-ck="${esc(k)}"`;return `<tr><td style="padding-left:22px">${esc(q||'(todo el municipio)')}</td><td>${cobSel(v[0]||'',COBOPC,a+' data-ci="0" aria-label="Cobertura en '+esc(q||m)+'"')}</td><td>${cobSel(v[1]||'',SNOPC,a+' data-ci="1" aria-label="Punto nocturno en '+esc(q||m)+'"')}</td><td>${cobSel(v[2]||'',SNOPC,a+' data-ci="2" aria-label="Ambulancia en '+esc(q||m)+'"')}</td><td><input ${a} data-ci="3" value="${esc(v[3]||'')}" placeholder="Opcional" aria-label="Observaciones en ${esc(q||m)}"></td></tr>`}).join('')}`).join('')}
+ </tbody></table></div></details>`}
+function cobEditor(){const p=P(S.prov),ed=S.cobEd,tot=ed.sel.reduce((a,e)=>{const x=cobEdCuenta(e);return{t:a.t+x.t,c:a.c+x.c}},{t:0,c:0});
+ return `<div class="head"><div><h2>Mi planilla de zonas de cobertura</h2><p class="mut small" style="margin:6px 0 0">Marca los estados donde trabajas y llena cada parroquia. Puedes guardar y seguir después: lo que guardes se ve de inmediato en tus zonas de cobertura y en el mapa del equipo de Grupo Nueve Once.</p></div>
+ <div class="btns"><button class="btn" data-act="cobEdCerrar">Cancelar</button><button class="btn pri" data-act="cobEdGuardar">Guardar planilla</button></div></div>
+ <div class="panel" style="margin-bottom:16px"><h3>1. ¿En qué estados trabajas?</h3><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 14px;margin-top:8px">${ESTADOS_VE.map(e=>`<label class="chk"><input type="checkbox" data-cobest value="${esc(e)}" ${ed.sel.includes(e)?'checked':''}><span>${esc(e)}</span></label>`).join('')}</div></div>
+ <h3 style="margin:0 0 10px">2. Llena cada estado ${ed.sel.length?`<span class="small mut" style="font-weight:400" data-cobtot>· ${tot.c} de ${tot.t} parroquias llenadas</span>`:''}</h3>
+ ${ed.sel.length?[...ed.sel].sort((a,b)=>a.localeCompare(b,'es')).map(cobEdEstado).join(''):'<p class="mut">Marca arriba al menos un estado.</p>'}
+ ${ed.sel.length?`<div class="btns" style="justify-content:flex-end;margin-top:8px"><button class="btn" data-act="cobEdCerrar">Cancelar</button><button class="btn pri" data-act="cobEdGuardar">Guardar planilla</button></div>`:''}`}
+function cobEdCta(e){const {t,c}=cobEdCuenta(e),n=$(`[data-cobcta="${CSS.escape(e)}"]`),pl=$(`[data-cobpill="${CSS.escape(e)}"]`),tt=$('[data-cobtot]');if(n)n.textContent=`${c} de ${t} parroquias llenadas`;if(pl)pl.innerHTML=c>=t?pill('Completa','p-ok'):pill('Incompleta','p-warn');
+ if(tt){const x=S.cobEd.sel.reduce((a,e)=>{const y=cobEdCuenta(e);return{t:a.t+y.t,c:a.c+y.c}},{t:0,c:0});tt.textContent=`· ${x.c} de ${x.t} parroquias llenadas`}}
+document.addEventListener('change',ev=>{const t=ev.target;if(!t.matches||!S.cobEd)return;
+ if(t.matches('[data-cobest]')){const e=t.value,ed=S.cobEd;if(t.checked){if(!ed.sel.includes(e))ed.sel.push(e);if(!ed.r[e])ed.r[e]=cobPrevio(P(S.prov),e,PARR[e]);ed.ab=e}else ed.sel=ed.sel.filter(x=>x!==e);render();return}
+ if(t.matches('[data-ck]')){const e=t.dataset.ce,k=t.dataset.ck,i=+t.dataset.ci,r=S.cobEd.r[e]||(S.cobEd.r[e]={});const v=r[k]||(r[k]=['','','','']);v[i]=t.value;if(i===0)cobEdCta(e);return}
+ if(t.matches('[data-cobmun]')){const e=t.dataset.ce,m=t.dataset.cm,i=+t.dataset.cobmun,val=t.value;if(!val)return;const r=S.cobEd.r[e]||(S.cobEd.r[e]={});
+  for(const q of ((PARR[e]||[]).find(x=>x[0]===m)||[,[]])[1]){const k=m+'|'+q,v=r[k]||(r[k]=['','','','']);v[i]=val;const s=$(`[data-ce="${CSS.escape(e)}"][data-ck="${CSS.escape(k)}"][data-ci="${i}"]`);if(s)s.value=val}
+  t.value='';if(i===0)cobEdCta(e)}});
+document.addEventListener('input',ev=>{const t=ev.target;if(!S.cobEd||!t.matches||!t.matches('input[data-ck]'))return;const e=t.dataset.ce,k=t.dataset.ck,r=S.cobEd.r[e]||(S.cobEd.r[e]={});(r[k]||(r[k]=['','','','']))[3]=t.value});
+document.addEventListener('toggle',ev=>{const d=ev.target;if(S.cobEd&&d.matches&&d.matches('[data-cobdet]')&&d.open)S.cobEd.ab=d.dataset.cobdet},true);
 const expSyncTxt=()=>{const x=DATA.expsync;if(!x||!x.fecha)return ' <br>Los expedientes aún no se sincronizan con el Drive (falta instalar el script).';const f=new Date(x.fecha).toLocaleString('es-VE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
  return ` <br>Sincronizado con la carpeta «Expedientes proveedores» del Drive el ${f} (se actualiza solo cada hora): ${x.carpetas} carpetas, ${x.proveedores} proveedores.${x.sinCasar&&x.sinCasar.length?` <details style="display:inline"><summary style="display:inline;cursor:pointer">${x.sinCasar.length} carpeta(s) sin proveedor en el portal</summary><span>${x.sinCasar.map(esc).join(' · ')}</span></details>`:''}`};
 const cobFecha=()=>DATA.cobsync&&DATA.cobsync.fecha?`Actualizado desde la hoja de Google el ${new Date(DATA.cobsync.fecha).toLocaleString('es-VE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}. Se actualiza solo cada hora.`:'Se actualiza solo cada hora desde la hoja de Google.';
@@ -711,7 +759,7 @@ async function cargarValidador(){const box=$('#valbox');if(!box)return;
   const pend=S.valPend;if(!$('#valframe')){box.innerHTML='<iframe id="valframe" title="Validador de relaciones" style="width:100%;height:calc(100vh - 230px);min-height:640px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>';$('#valframe').srcdoc=valDoc(VALHTML);
    $('#valframe').addEventListener('load',()=>{valConectarHist();setTimeout(async()=>{await valMaestroAlTool();await valRestaurar();if(pend&&pend.length){S.valPend=null;pasarAlValidador(pend)}},500)},{once:true})}}
  catch(e){box.innerHTML=`<div class="aibox bad">No se pudo cargar el validador (${esc(e.message||String(e))}).</div>`}}
-const VALV='202612291330';
+const VALV='202612291500';
 function valMaeHTML(){const m=S.valMaestro;return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Maestro del mes:</b> ${m?`${esc(m.nombre)} <span class="mut small">· cargado el ${fd(m.fecha)}${m.por?' por '+esc(m.por):''}</span>`:'<span class="p-bad">sin cargar</span>'}
  <div class="small mut">Se carga una vez al mes; el validador lo usa solo cada vez que abres esta pestaña.</div></div><label class="btn ${m?'':'pri'}">${m?'Cambiar maestro':'Cargar maestro del mes'}<input type="file" accept=".xlsx,.xls,.csv" data-valmae hidden></label></div>`}
 async function valMaestroAlTool(){const m=S.valMaestro,fr=$('#valframe');if(!m||!fr||!fr.contentDocument)return;const inp=fr.contentDocument.getElementById('master-input');if(!inp)return;
@@ -778,11 +826,11 @@ pag(){const l=[...mine(S.pags)].sort((a,b)=>b.fecha.localeCompare(a.fecha)),tot=
  <div class="grid2"><div class="panel"><h3>Recibido</h3><p style="margin:10px 0 0"><b style="font-size:26px">${bs(tot)}</b></p><p class="small mut">${l.length} pago${l.length===1?' registrado':'s registrados'}</p></div>
  <div class="panel"><h3>Notas de débito por emitir</h3>${pend.length?`<p style="margin:10px 0 0"><b style="font-size:26px">${pend.length}</b> · ${bs(pend.reduce((t,n)=>t+n.bs,0))}</p><p class="small mut">Usa «Cargar nota de débito» en el pago correspondiente.</p>`:'<p class="mut">No tienes notas de débito pendientes.</p>'}</div></div>
  ${l.length?`<div class="cards" style="margin-top:16px">${l.map(g=>pagoCard(g,false)).join('')}</div>`:'<div class="empty">Todavía no hay pagos registrados.</div>'}`},
-cob(){const p=P(S.prov),l=p.cob||[],{t,c}=cobTot(p),pct=t?Math.round(c/t*100):0,e=last(p),a=e&&e.areas.find(x=>x.a==='Zonas de cobertura');
- return `<div class="head"><div><h2>Zonas de cobertura</h2><p class="mut small" style="margin:6px 0 0">Las parroquias donde prestas servicio, según la hoja de cobertura que llenas por estado. Mantenerla completa cuenta en tu evaluación.</p><p class="mut small" style="margin:4px 0 0">${cobFecha()}</p></div></div>
+cob(){if(S.cobEd&&PARR)return cobEditor();const p=P(S.prov),l=p.cob||[],{t,c}=cobTot(p),pct=t?Math.round(c/t*100):0,e=last(p),a=e&&e.areas.find(x=>x.a==='Zonas de cobertura');
+ return `<div class="head"><div><h2>Zonas de cobertura</h2><p class="mut small" style="margin:6px 0 0">Las parroquias donde prestas servicio, por estado. Mantener tu planilla completa cuenta en tu evaluación.</p><p class="mut small" style="margin:4px 0 0">${p.cobP?'Planilla llenada en el portal (se ve de inmediato). ':''}${cobFecha()}</p></div><div class="btns"><button class="btn pri" data-act="cobEdAbrir">${l.length?'Actualizar mi planilla':'Llenar mi planilla'}</button></div></div>
  <div class="grid2"><div class="panel"><h3>Avance de tu hoja</h3>${l.length?`<p style="margin:10px 0 0"><b>${c} de ${t} parroquias llenadas</b> (${pct} %)</p><div class="prog"><i style="width:${pct}%"></i></div>`:'<p class="mut">Todavía no has llenado la hoja de zonas de cobertura.</p>'}</div>
  <div class="panel"><h3>Puntuación en tu evaluación</h3>${a?`<p style="margin:10px 0 0"><b style="font-size:28px">${esc(a.n)}</b> <span class="mut">/ 5</span></p><p class="small">${esc(a.lv)}</p>`:`<p class="mut">Se calcula en tu próxima evaluación: ${esc(cobTxt(p))}.</p>`}<p class="small mut">Hoja completa = 5; a medias, según el porcentaje llenado; sin llenar = 0.</p></div></div>
- ${l.length?`<div class="panel" style="margin-top:16px"><h3>Por estado</h3><ul class="list">${l.map(x=>`<li><span>${esc(x.estado)} · ${x.completadas} de ${x.parroquias} ${x.completadas<x.parroquias?pill('Incompleta','p-warn'):pill('Completa','p-ok')}</span>${x.hoja?`<a class="btn" href="${esc(x.hoja)}" target="_blank" rel="noopener">${x.completadas<x.parroquias?'Completar hoja':'Abrir hoja'}</a>`:''}</li>`).join('')}</ul></div>
+ ${l.length?`<div class="panel" style="margin-top:16px"><h3>Por estado</h3><ul class="list">${l.map(x=>`<li><span>${esc(x.estado)} · ${x.completadas} de ${x.parroquias} ${x.completadas<x.parroquias?pill('Incompleta','p-warn'):pill('Completa','p-ok')}</span>${x.src==='portal'?`<button class="btn" data-act="cobEdAbrir">${x.completadas<x.parroquias?'Completar en el portal':'Editar'}</button>`:x.hoja?`<a class="btn" href="${esc(x.hoja)}" target="_blank" rel="noopener">${x.completadas<x.parroquias?'Completar hoja':'Abrir hoja'}</a>`:''}</li>`).join('')}</ul></div>
  <div style="margin-top:16px">${cobDetail(p,true)}</div>`:''}`},
 inicio(){const p=P(S.prov),e=last(p),c=p.clase,ex=expOf(S.prov),nx=ex.filter(r=>ACCION.includes(dst(r))).length,ok=ex.filter(r=>['vigente','recibido','porvencer','noaplica','opcional'].includes(dst(r))).length,pct=Math.round(ok/ex.length*100),r=rankOf(p);
  const has=recsOf(S.prov).length,expTodo=has?(nx?`Actualizar ${nx} documento${nx>1?'s':''} de tu expediente`:''):(semOf(p)==='verde'?'':'Registrar tu expediente en el portal');
@@ -1317,6 +1365,15 @@ valTodas(){const cb=[...document.querySelectorAll('[data-vrel]')],all=cb.every(c
 valPasar(){pasarAlValidador([...document.querySelectorAll('[data-vrel]:checked')].map(c=>c.value))},
 valDrvTodas(){const cb=[...document.querySelectorAll('[data-vdrel]:not(:disabled)')],all=cb.every(c=>c.checked);cb.forEach(c=>c.checked=!all);S.valDrvSel=cb.filter(c=>c.checked).map(c=>c.value)},
 valDrvPasar(){pasarAlValidador([...document.querySelectorAll('[data-vdrel]:checked')].map(c=>c.value),true)},
+cobEdAbrir(){cobEdAbrir()},
+cobEdCerrar(){S.cobEd=null;render()},
+cobEdGuardar(){const p=P(S.prov),ed=S.cobEd;if(!ed)return;const f=dmyHoy(),cp={};
+ for(const e of ed.sel){const r={};for(const [k,v] of Object.entries(ed.r[e]||{}))if(v&&(v[0]||v[1]||v[2]||v[3]))r[k]=v.map(x=>String(x||'').trim());cp[e]={f,r}}
+ const antes=p.cobP||{};const base=(p.cob||[]).filter(x=>x.src!=='portal'&&!cp[x.estado]);
+ p.cob=[...base,...Object.entries(cp).map(([e,x])=>cobDesdePortal(e,x,PARR[e]))].sort((a,b)=>a.estado.localeCompare(b.estado,'es'));
+ if(Object.keys(cp).length)p.cobP=cp;else delete p.cobP;if(!p.cob.length)delete p.cob;
+ const quitados=Object.keys(antes).filter(e=>!cp[e]).length;S.cobEd=null;save();render();
+ const {t,c}=cobTot(p);toast(`Planilla guardada: ${c} de ${t} parroquias llenadas.${quitados?' Quitaste '+quitados+' estado(s).':''}`)},
 valEnviar(e){const r=S.rels.find(x=>x.id===e.dataset.id);if(!r)return;r.valEnv=today();delete r.valPas;save();render();toast('Enviada al validador: la verás en la pestaña Validador, en «Enviadas desde Relaciones».')},
 valEnvQuitar(e){const r=S.rels.find(x=>x.id===e.dataset.id);if(!r)return;delete r.valEnv;delete r.valPas;save();const v=$('#valenv');if(v)v.innerHTML=valEnvHTML();else render()},
 valEnvTodas(){const cb=[...document.querySelectorAll('[data-venv]')],all=cb.every(c=>c.checked);cb.forEach(c=>c.checked=!all)},
